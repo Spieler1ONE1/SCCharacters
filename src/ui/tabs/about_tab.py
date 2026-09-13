@@ -7,6 +7,7 @@ import os
 from src.ui.styles import ThemeColors
 from src.utils.translations import translator
 from src.ui.tabs.changelog_tab import ChangelogTab
+from src.ui.widgets.auto_scroll_area import AutoScrollArea
 
 class TechButton(QPushButton):
     """Minimalist Sci-Fi Button with Hover Glow Effect"""
@@ -322,9 +323,13 @@ class AboutTab(QWidget):
         """)
         
         self.credits_widget = CreditsWidget()
+        self.credits_scroll = AutoScrollArea(self)
+        self.credits_scroll.setWidget(self.credits_widget)
+        self.credits_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+
         self.changelog_widget = ChangelogTab(self.current_version)
         
-        self.tabs.addTab(self.credits_widget, self.tr("tab_credits"))
+        self.tabs.addTab(self.credits_scroll, self.tr("tab_credits"))
         self.tabs.addTab(self.changelog_widget, self.tr("changelog"))
         
         layout.addWidget(self.tabs)

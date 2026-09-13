@@ -6,6 +6,8 @@ from PySide6.QtCore import QThread, Signal, QObject, Slot
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_APP_ICON = "https://raw.githubusercontent.com/Spieler1ONE1/SCCharacters/main/src/assets/icons/app_icon.png"
+
 class DiscordWorker(QObject):
     """Worker to handle Discord RPC in a separate thread to avoid freezing UI."""
     finished = Signal()
@@ -49,18 +51,37 @@ class DiscordWorker(QObject):
             if not self.connected:
                 return
         
+        img = large_image or DEFAULT_APP_ICON
+        txt = large_text or "BioMetrics - SC Character Manager"
+
         try:
             self.rpc.update(
+                name="BioMetrics",
                 details=details,
                 state=state,
-                large_image=large_image or "logo", # Assuming 'logo' is an uploaded asset key
-                large_text=large_text or "Star Citizen Character Manager",
+                large_image=img,
+                large_text=txt,
+                small_image=DEFAULT_APP_ICON,
+                small_text="BioMetrics",
+                buttons=[
+                    {"label": "Web Oficial", "url": "https://www.star-citizen-characters.com"},
+                    {"label": "Editor StarChar", "url": "https://starchar.app"}
+                ],
                 start=self._start_time
             )
-        except Exception as e:
-            logger.warning(f"Failed to update Discord status: {e}")
-            self.connected = False
-            # We don't loop reconnect here to avoid hammering
+        except Exception:
+            try:
+                # Fallback without buttons/extra fields if Discord rejects buttons for the app
+                self.rpc.update(
+                    details=details,
+                    state=state,
+                    large_image=img,
+                    large_text=txt,
+                    start=self._start_time
+                )
+            except Exception as e2:
+                logger.warning(f"Failed to update Discord status: {e2}")
+                self.connected = False
 
     @Slot()
     def clear(self):
@@ -85,14 +106,19 @@ class DiscordManager(QObject):
     _request_update = Signal(str, str, str, str)
     _request_close = Signal()
 
-    CLIENT_ID = "1322368759676665856" # Placeholder Client ID
+    CLIENT_ID = "1322368759676665856"
     
-    def __init__(self):
+    def __init__(self, config_manager=None):
         super().__init__()
         
+        # Determine client ID (configurable via config.json)
+        client_id = self.CLIENT_ID
+        if config_manager and hasattr(config_manager, 'config'):
+            client_id = str(config_manager.config.get("discord_client_id") or self.CLIENT_ID)
+
         # Setup Thread
         self.thread = QThread()
-        self.worker = DiscordWorker(self.CLIENT_ID)
+        self.worker = DiscordWorker(client_id)
         self.worker.moveToThread(self.thread)
         
         # Connect Signals
@@ -108,13 +134,12 @@ class DiscordManager(QObject):
         
         self.thread.start()
 
-    def update_presence(self, details="Browsing Characters", state="Online Mode"):
-        # "star_citizen_logo" would need to be an asset key uploaded to the App on Discord Dev Portal
+    def update_presence(self, details="Explorando Personajes", state="BioMetrics Online", large_image=None, large_text=None):
         self._request_update.emit(
             details, 
             state,
-            "sc_logo", # Placeholder key
-            "SC Character Manager"
+            large_image or DEFAULT_APP_ICON,
+            large_text or "BioMetrics - SC Character Manager"
         )
             
     def close(self):

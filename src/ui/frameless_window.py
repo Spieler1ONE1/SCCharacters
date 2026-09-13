@@ -8,17 +8,23 @@ class FramelessWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowFlags(Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
         self._resize_edge = 0
+        self._fade_started = False
         
         # Setup Fade In Animation
-        self.setWindowOpacity(0)
         self.startup_fade_anim = QPropertyAnimation(self, b"windowOpacity")
-        self.startup_fade_anim.setDuration(800)
-        self.startup_fade_anim.setStartValue(0)
-        self.startup_fade_anim.setEndValue(1)
+        self.startup_fade_anim.setDuration(600)
+        self.startup_fade_anim.setStartValue(0.0)
+        self.startup_fade_anim.setEndValue(1.0)
         self.startup_fade_anim.setEasingCurve(QEasingCurve.OutQuad)
-        self.startup_fade_anim.start()
+        self.startup_fade_anim.finished.connect(lambda: self.setWindowOpacity(1.0))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._fade_started:
+            self._fade_started = True
+            self.setWindowOpacity(0.0)
+            self.startup_fade_anim.start()
 
     @property
     def _grip_size(self):

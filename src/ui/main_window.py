@@ -76,6 +76,105 @@ class MainWindow(FramelessWindow):
         self.resize(1280, 720)
         self.center_on_screen()
         
+        # Core components
+        self.config_manager = ConfigManager()
+        self.collection_manager = CollectionManager(self.config_manager.config_dir)
+        self.character_service = CharacterService(self.config_manager)
+        self.sound_manager = SoundManager(self.config_manager, self)
+
+        self.theme_manager = ThemeManager(self.config_manager)
+        self.theme_manager.theme_changed.connect(self.apply_styles)
+        
+        self.scraper = Scraper()
+        self.downloader = Downloader(self.config_manager)
+        self.image_loader = ImageLoader()
+        self.threadpool = QThreadPool()
+        
+        # Discord RPC
+        self.discord_manager = DiscordManager(self.config_manager)
+        self.discord_manager.update_presence("Iniciando BioMetrics...", "Preparando Motores")
+        
+        self.character_widgets = []
+        self.installed_character_widgets = []
+        self.current_page = 1
+        self.is_loading = False
+        self.pending_pages = 0
+        
+        # Local Pagination State
+        self.display_candidates = [] # List of characters to display (filtered) (Legacy, can be removed if unused)
+        
+        # Prefetch logic removed in favor of threaded scraper
+        self.is_checking_updates = False
+        self.manual_check_pending = False
+        self.update_watchdog = QTimer(self)
+        self.update_watchdog.setSingleShot(True)
+        self.update_watchdog.timeout.connect(self._on_update_timeout)
+        
+        lang = self.config_manager.config.get("language", "es")
+        translator.set_language(lang)
+        
+        # Setup UI
+        self.setup_window_base()
+        self.build_ui_content()
+        self.apply_styles()
+        
+        # Connect installed tab signals for advanced features
+        self.installed_tab.custom_context_requested.connect(self.show_installed_context_menu)
+        self.installed_tab.filter_collection_requested.connect(self.installed_tab.filter_by_collection) 
+        self.installed_tab.model_updated.connect(self.online_tab.update_installed_registry) # NEW: Sync install status
+        self.installed_tab.bulk_add_collection_clicked.connect(self.on_bulk_add_collection)
+        self.installed_tab.deploy_loadout_clicked.connect(self.on_deploy_loadout)
+
+        # Share collection manager with installed tab
+        self.installed_tab.set_collection_manager(self.collection_manager)
+        
+        # Check config on startup
+        if not self.config_manager.validate_path():
+            QTimer.singleShot(500, self.open_config_dialog)
+        else:
+            # Postpone initial data load to allow UI to render first
+            QTimer.singleShot(0, self.initial_load)
+            
+        # Check for updates in background
+        QTimer.singleShot(2000, self.check_for_updates)
+        
+        # Start File Watcher
+        self.character_service.start_watcher(self.on_files_changed_externally)
+
+        # --- Controllers ---
+        self.navigation = NavigationController(self)
+        self.installation_controller = InstallationController(self.character_service, self.downloader, self.threadpool, self)
+        self.backup_controller = BackupController(self.character_service, self)
+        self.deployment_controller = DeploymentController(self.character_service, self.config_manager, self)
+        self.loadout_controller = LoadoutController(self.character_service, self.collection_manager, self)
+        
+        # Connect Controller Signals
+        self.installation_controller.install_started.connect(lambda msg: self.status_label.setText(msg))
+        self.installation_controller.install_finished.connect(self._on_controller_install_finished)
+        self.installation_controller.uninstall_finished.connect(self._on_controller_uninstall_finished)
+
+        self.backup_controller.backup_started.connect(lambda msg: self.status_label.setText(msg))
+        self.backup_controller.backup_finished.connect(self._on_backup_finished)
+        self.backup_controller.characters_restored.connect(self._on_characters_restored)
+
+        self.deployment_controller.deployment_started.connect(lambda msg: self.status_label.setText(msg))
+        self.deployment_controller.deployment_finished.connect(self._on_deployment_finished)
+        self.deployment_controller.game_launch_started.connect(lambda msg: self.show_toast("Launcher", msg))
+        self.deployment_controller.game_launch_failed.connect(lambda err: QMessageBox.critical(self, "Launch Error", err))
+
+        self.loadout_controller.loadout_deployment_started.connect(lambda name: self.status_label.setText(f"Deploying loadout: {name}..."))
+        self.loadout_controller.loadout_deployed.connect(self._on_loadout_deployed)
+        self.loadout_controller.loadout_deployment_failed.connect(self._on_loadout_deployment_failed)
+        self.loadout_controller.bulk_add_finished.connect(self._on_bulk_add_finished)
+        
+        # Automation Service
+        self.automation_service = AutomationService(self.config_manager, self.character_service)
+        self.automation_service.log_message.connect(self.activity_panel.add_log_message)
+        self.automation_service.start()
+
+        # Setup Splash Overlay (Must be done last to overlay everything)
+        self.setup_splash_overlay()
+        
     def on_files_changed_externally(self):
         """Called when watchdog detects changes in the game directory."""
         # Use QTimer to debounce or just run on main thread
@@ -175,117 +274,13 @@ class MainWindow(FramelessWindow):
                     card.update()
 
     def center_on_screen(self):
-        screen = QApplication.primaryScreen().availableGeometry()
-        size = self.geometry()
-        x = (screen.width() - size.width()) // 2
-        # Raise it up significantly (-200px) as requested
-        y = max(0, ((screen.height() - size.height()) // 2) - 200)
-        self.move(x, y)
-        
-        # Core components
-        self.config_manager = ConfigManager()
-        self.collection_manager = CollectionManager(self.config_manager.config_dir)
-        self.character_service = CharacterService(self.config_manager)
-        # Core components
-        self.sound_manager = SoundManager(self.config_manager, self)
-
-        self.theme_manager = ThemeManager(self.config_manager)
-        self.theme_manager.theme_changed.connect(self.apply_styles)
-        
-        self.scraper = Scraper()
-        self.downloader = Downloader(self.config_manager)
-        self.image_loader = ImageLoader()
-        self.threadpool = QThreadPool()
-        
-        # Discord RPC
-        self.discord_manager = DiscordManager()
-        self.discord_manager.update_presence("Starting up...", "Preparing Engines")
-        
-        # Global Event Filter Removed
-        
-        self.character_widgets = []
-        self.installed_character_widgets = []
-        self.current_page = 1
-        self.is_loading = False
-        self.pending_pages = 0
-        
-        # Local Pagination State
-        self.display_candidates = [] # List of characters to display (filtered) (Legacy, can be removed if unused)
-        
-        # Prefetch logic removed in favor of threaded scraper
-        self.is_checking_updates = False
-        self.manual_check_pending = False
-        self.update_watchdog = QTimer(self)
-        self.update_watchdog.setSingleShot(True)
-        self.update_watchdog.timeout.connect(self._on_update_timeout)
-        
-        lang = self.config_manager.config.get("language", "es")
-        translator.set_language(lang)
-        
-        # Setup UI
-        self.setup_window_base()
-        self.build_ui_content()
-        self.apply_styles()
-        
-        # Connect installed tab signals for advanced features
-        self.installed_tab.custom_context_requested.connect(self.show_installed_context_menu)
-        self.installed_tab.filter_collection_requested.connect(self.installed_tab.filter_by_collection) 
-        self.installed_tab.model_updated.connect(self.online_tab.update_installed_registry) # NEW: Sync install status
-        self.installed_tab.bulk_add_collection_clicked.connect(self.on_bulk_add_collection)
-        self.installed_tab.deploy_loadout_clicked.connect(self.on_deploy_loadout)
-
-        
-        # Share collection manager with installed tab
-        self.installed_tab.set_collection_manager(self.collection_manager)
-        
-        # Check config on startup
-        if not self.config_manager.validate_path():
-            QTimer.singleShot(500, self.open_config_dialog)
-        else:
-            # Postpone initial data load to allow UI to render first
-            QTimer.singleShot(0, self.initial_load)
-            
-        # Check for updates in background
-        QTimer.singleShot(2000, self.check_for_updates)
-        
-        # Start File Watcher
-        self.character_service.start_watcher(self.on_files_changed_externally)
-
-        # --- Controllers ---
-        self.navigation = NavigationController(self)
-        self.installation_controller = InstallationController(self.character_service, self.downloader, self.threadpool, self)
-        self.backup_controller = BackupController(self.character_service, self)
-        self.deployment_controller = DeploymentController(self.character_service, self.config_manager, self)
-        self.loadout_controller = LoadoutController(self.character_service, self.collection_manager, self)
-        
-        # Connect Controller Signals
-        self.installation_controller.install_started.connect(lambda msg: self.status_label.setText(msg))
-        self.installation_controller.install_finished.connect(self._on_controller_install_finished)
-        self.installation_controller.uninstall_finished.connect(self._on_controller_uninstall_finished)
-
-        self.backup_controller.backup_started.connect(lambda msg: self.status_label.setText(msg))
-        self.backup_controller.backup_finished.connect(self._on_backup_finished)
-        self.backup_controller.characters_restored.connect(self._on_characters_restored)
-
-        self.deployment_controller.deployment_started.connect(lambda msg: self.status_label.setText(msg))
-        self.deployment_controller.deployment_finished.connect(self._on_deployment_finished)
-        self.deployment_controller.game_launch_started.connect(lambda msg: self.show_toast("Launcher", msg))
-        self.deployment_controller.game_launch_failed.connect(lambda err: QMessageBox.critical(self, "Launch Error", err))
-
-        self.loadout_controller.loadout_deployment_started.connect(lambda name: self.status_label.setText(f"Deploying loadout: {name}..."))
-        self.loadout_controller.loadout_deployed.connect(self._on_loadout_deployed)
-        self.loadout_controller.loadout_deployment_failed.connect(self._on_loadout_deployment_failed)
-        self.loadout_controller.bulk_add_finished.connect(self._on_bulk_add_finished)
-        
-        # Automation Service
-        self.automation_service = AutomationService(self.config_manager, self.character_service)
-        self.automation_service.log_message.connect(self.activity_panel.add_log_message)
-        self.automation_service.start()
-        
-
-
-        # Setup Splash Overlay (Must be done last to overlay everything)
-        self.setup_splash_overlay()
+        primary_screen = QApplication.primaryScreen()
+        if primary_screen:
+            screen = primary_screen.availableGeometry()
+            size = self.geometry()
+            x = screen.x() + max(0, (screen.width() - size.width()) // 2)
+            y = screen.y() + max(0, (screen.height() - size.height()) // 2)
+            self.move(x, y)
 
     def rebuild_ui(self):
         """Destroys and recreates the UI components to apply new strings/state."""
@@ -440,25 +435,22 @@ class MainWindow(FramelessWindow):
         if hasattr(self, 'navigation'):
              pass
 
-        tab_name = self.tabs.tabText(index)
-        
-        # Logic from original on_tab_changed (Discord)
-        if index == 0: # News
-             self.discord_manager.update_presence("checking_comms", "Reading RSI News")
-        elif index == 1: # Online
-            self.discord_manager.update_presence("Browsing Online Characters", "Looking for a new face")
-        elif index == 2: # Create
-            self.discord_manager.update_presence("Creating Character", "Using StarChar.app")
-        elif index == 3: # Installed
-            # Logic from duplicate on_tab_changed (Load Data)
+        # Logic for Discord Rich Presence
+        if not hasattr(self, 'discord_manager') or not self.discord_manager:
+            return
+
+        if index == 0: # Comms Link
+            self.discord_manager.update_presence("Comms Link", "Leyendo Noticias de RSI")
+        elif index == 1: # Descargar (Online)
+            self.discord_manager.update_presence("Descargar Personajes", "Explorando base de datos online")
+        elif index == 2: # Crear (StarChar)
+            self.discord_manager.update_presence("Editor StarChar", "Diseñando ADN de personaje")
+        elif index == 3: # Instalados (Local)
             self.installed_tab.load_characters()
-            
             count = len(self.installed_character_widgets)
-            self.discord_manager.update_presence("Managing Fleet", f"{count} Characters Installed")
-        elif index == 4: # Fleet
-             self.discord_manager.update_presence("Fleet Ops", "Reviewing Organization Manifest")
-        elif index == 5: # About (index shifted)
-             self.discord_manager.update_presence("Checking Credits", "Admiring the work")
+            self.discord_manager.update_presence("Instalados (Local)", f"{count} Personajes Instalados")
+        elif index == 4: # Créditos / Info
+            self.discord_manager.update_presence("Créditos & Sistema", "BioMetrics Manager")
 
     def closeEvent(self, event):
         try:
@@ -497,6 +489,8 @@ class MainWindow(FramelessWindow):
 
         self.online_tab.load_characters()
         self.installed_tab.load_characters()
+        if hasattr(self, 'tabs'):
+            self.on_tab_changed(self.tabs.currentIndex())
 
     def show_toast(self, title, message):
         if hasattr(self, 'toast'):
@@ -598,6 +592,7 @@ class MainWindow(FramelessWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.center_on_screen()
         if getattr(self, 'splash_overlay', None) and self.splash_overlay.isVisible():
             self.splash_overlay.resize(self.size())
 

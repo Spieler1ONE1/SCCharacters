@@ -93,6 +93,8 @@ class SplashOverlayWidget(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setObjectName("SplashOverlay")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setStyleSheet("""
             QWidget#SplashOverlay {
                 background: qradialgradient(cx:0.5, cy:0.5, radius: 1.0, fx:0.5, fy:0.5, stop:0 #1f2937, stop:1 #0b0f19);
@@ -109,6 +111,12 @@ class SplashOverlayWidget(QWidget):
         self.splash_blink_timer = QTimer(self)
         self.splash_blink_timer.timeout.connect(self.splash_blink_text)
         self.splash_blink_timer.start(800)
+
+        # Auto-dismiss timer (transitions into app after 2.5s if not touched)
+        self.auto_dismiss_timer = QTimer(self)
+        self.auto_dismiss_timer.setSingleShot(True)
+        self.auto_dismiss_timer.timeout.connect(self._auto_dismiss)
+        self.auto_dismiss_timer.start(2500)
         
     def setup_ui(self):
         # Layout for Splash
@@ -239,11 +247,22 @@ class SplashOverlayWidget(QWidget):
             letter-spacing: 2px;
         """)
 
+    def _auto_dismiss(self):
+        if not self.splash_loading:
+            self.start_implosion()
+
     def mousePressEvent(self, event):
         if not self.splash_loading:
             self.start_implosion()
+
+    def keyPressEvent(self, event):
+        if not self.splash_loading:
+            self.start_implosion()
+        super().keyPressEvent(event)
             
     def start_implosion(self):
+        if hasattr(self, 'auto_dismiss_timer') and self.auto_dismiss_timer.isActive():
+            self.auto_dismiss_timer.stop()
         self.splash_loading = True
         self.splash_blink_timer.stop()
         
@@ -286,6 +305,9 @@ class SplashOverlayWidget(QWidget):
 
     def fade_in(self, duration=800):
         """Starts a fade-in animation (for logout/reset). Returns the animation object."""
+        if hasattr(self, 'auto_dismiss_timer') and self.auto_dismiss_timer.isActive():
+            self.auto_dismiss_timer.stop()
+
         self.show()
         self.raise_()
         
