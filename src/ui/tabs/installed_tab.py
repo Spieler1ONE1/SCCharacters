@@ -79,7 +79,7 @@ class InstalledTab(QWidget):
         self.filter_collection_combo.addItem(self.tr("all_collections")) # default
         self.filter_collection_combo.setMinimumHeight(40)
         self.filter_collection_combo.currentIndexChanged.connect(self.on_collection_filter_changed)
-        self.filter_collection_combo.currentIndexChanged.connect(self.on_collection_filter_changed)
+
         toolbar_layout.addWidget(self.filter_collection_combo)
         
         # Manage Collections

@@ -103,44 +103,51 @@ class BackupManager:
                 return json.load(f)
         return []
 
-    def restore_snapshot(self, snapshot_entry, target_dir):
+    def restore_snapshot(self, snapshot_entry: dict, target_dir: str) -> bool:
         """
-        Restores a snapshot to the game directory.
+        Restores a snapshot to the game directory, including companion .json metadata if present.
         """
         try:
-            filename = snapshot_entry["filename"]
-            # We need to strip the timestamp prefix to restore the original name
-            # Format: YYYYMMDD_HHMMSS_Name.chf
-            # Split at first _ that follows the timestamp pattern? 
-            # Easier: Use the original filename logic or extract from "timestamp" length
-            
-            # Expected: 15 chars (timestamp) + 1 (_) = 16 prefix len
-            original_name = filename[16:] # Rough logic, safer to store 'original_name' in manifest next time
-            
-            # Actually, let's just infer from the entry if we stored it, or assume standard format.
-            src = os.path.join(self.backup_dir, os.path.splitext(original_name)[0], filename) 
-            # Wait, char_name folder logic:
-            # backup_dir / char_name / timestamp_charfile.chf
-            
-            # Let's trust the Caller passes us enough info or we improve the manifest.
-            # Rework: Caller usually knows the char name.
-            pass 
-        except:
+            filename = snapshot_entry.get("filename")
+            if not filename:
+                return False
+
+            original_path = snapshot_entry.get("original_path", "")
+            if original_path:
+                original_name = os.path.basename(original_path)
+            else:
+                original_name = filename[16:] if len(filename) > 16 else filename
+
+            char_name = os.path.splitext(original_name)[0]
+            char_backup_dir = os.path.join(self.backup_dir, char_name)
+            src_chf = os.path.join(char_backup_dir, filename)
+
+            if not os.path.isfile(src_chf):
+                return False
+
+            os.makedirs(target_dir, exist_ok=True)
+            shutil.copy2(src_chf, os.path.join(target_dir, original_name))
+
+            # Also restore companion json if it was snapshotted
+            timestamp = snapshot_entry.get("timestamp")
+            if not timestamp and len(filename) >= 15:
+                timestamp = filename[:15]
+
+            if timestamp:
+                json_backup = os.path.join(char_backup_dir, f"{timestamp}_{char_name}.json")
+                if os.path.isfile(json_backup):
+                    shutil.copy2(json_backup, os.path.join(target_dir, f"{char_name}.json"))
+
+            logger.info(f"Restored snapshot {filename} to {target_dir}/{original_name}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to restore snapshot: {e}")
             return False
-            
-    def restore_latest(self, char_name, target_dir):
-        """Simple restore of the most recent backup."""
+
+    def restore_latest(self, char_name: str, target_dir: str) -> bool:
+        """Restores the most recent backup using manifest metadata."""
         snaps = self.list_snapshots(char_name)
-        if not snaps: return False
-        
-        latest = snaps[0]
-        char_backup_dir = os.path.join(self.backup_dir, char_name)
-        src = os.path.join(char_backup_dir, latest["filename"])
-        
-        # Original name inference: timestamp (15) + _ (1) = 16
-        dest_name = latest["filename"][16:] 
-        dest_path = os.path.join(target_dir, dest_name)
-        
-        shutil.copy2(src, dest_path)
-        logger.info(f"Restored {char_name} from {latest['timestamp']}")
-        return True
+        if not snaps:
+            return False
+        return self.restore_snapshot(snaps[0], target_dir)
+

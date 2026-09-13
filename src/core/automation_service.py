@@ -46,17 +46,10 @@ class ProcessMonitorWorker(QObject):
         self._stop_flag = True
 
     def _check_process(self) -> bool:
-        """Checks if process is running using tasklist (Windows)."""
+        """Checks if process is running using psutil."""
         try:
-            # shell=True to hide window? NO, use startupinfo to hide if needed, but check_output usually fine
-            # We use tasklist /FI "IMAGENAME eq StarCitizen.exe"
-            output = subprocess.check_output(
-                f'tasklist /FI "IMAGENAME eq {self.process_name}"', 
-                shell=True, 
-                stderr=subprocess.STDOUT
-            ).decode('utf-8', errors='ignore')
-            
-            return self.process_name.lower() in output.lower()
+            import psutil
+            return any(p.name().lower() == self.process_name.lower() for p in psutil.process_iter(['name']))
         except Exception:
             return False
 

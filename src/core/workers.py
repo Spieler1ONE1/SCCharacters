@@ -218,38 +218,9 @@ class InstalledCharactersWorker(BaseWorker):
                         except Exception:
                             pass # Ignore malformed json
                     else:
-                        # No metadata found (manual install) - Fetch online
-                        try:
-                             # Clean name for search (remove obvious separators)
-                             search_name = name.replace("_", " ").strip()
-                             
-                             # Search
-                             found_chars, _ = self.scraper.get_character_list(page=1, search_query=search_name)
-
-                             if found_chars:
-                                 # Use the first match (assumed most relevant)
-                                 match = found_chars[0]
-                                 
-                                 char_data["image_url"] = match.image_url
-                                 char_data["author"] = match.author
-                                 char_data["author_image"] = match.author_image
-                                 char_data["url_detail"] = match.url_detail
-                                 char_data["tags"] = match.tags
-                                 char_data["downloads"] = match.downloads
-                                 char_data["likes"] = match.likes
-                                 char_data["created_at"] = match.created_at
-                                 
-                                 # Save valid metadata to json to avoid re-scraping and speed up future loads
-                                 try:
-                                    import json
-                                    to_save = char_data.copy()
-                                    with open(json_path, 'w') as jf:
-                                        json.dump(to_save, jf, indent=4)
-                                 except Exception as save_err:
-                                    logger.warning(f"Failed to save metadata for {name}: {save_err}")
-
-                        except Exception as e:
-                            logger.warning(f"Failed to fetch metadata for local char {name}: {e}")
+                        # Instant local metadata: do not block directory scan with synchronous network scraping
+                        char_data["author"] = "Local"
+                        char_data["tags"] = ["Local Preset"]
                     
                     return Character(**char_data)
                 except Exception as e:
@@ -283,6 +254,69 @@ class InstalledCharactersWorker(BaseWorker):
         except Exception as e:
             logger.error(f"InstalledCharactersWorker error: {e}")
             self.signals.error.emit(str(e))
+
+class EnrichMetadataWorker(BaseWorker):
+    """
+    Worker to enrich local characters lacking metadata by querying the online API
+    in the background without freezing or delaying the local file scan.
+    """
+    def __init__(self, game_path: str, characters: List[Character], scraper: Optional[Scraper] = None):
+        super().__init__()
+        self.game_path = game_path
+        self.characters = [c for c in characters if not c.url_detail and not c.image_url]
+        self.scraper = scraper or Scraper()
+
+    @Slot()
+    def run(self):
+        try:
+            enriched = []
+            for char in self.characters:
+                try:
+                    search_name = char.name.replace("_", " ").strip()
+                    found_chars, _ = self.scraper.get_character_list(page=1, search_query=search_name)
+                    if found_chars:
+                        match = found_chars[0]
+                        char.image_url = match.image_url
+                        char.author = match.author
+                        char.author_image = match.author_image
+                        char.url_detail = match.url_detail
+                        char.tags = match.tags or ["Local Preset"]
+                        char.downloads = match.downloads
+                        char.likes = match.likes
+                        char.created_at = match.created_at
+
+                        stem = os.path.splitext(char.local_filename or f"{char.name}.chf")[0]
+                        json_path = os.path.join(self.game_path, f"{stem}.json")
+                        try:
+                            import json
+                            metadata = {
+                                "name": char.name,
+                                "author": char.author,
+                                "author_image": char.author_image,
+                                "url_detail": char.url_detail,
+                                "image_url": char.image_url,
+                                "download_url": char.download_url,
+                                "tags": char.tags,
+                                "downloads": char.downloads,
+                                "likes": char.likes,
+                                "created_at": char.created_at,
+                                "install_date": char.install_date,
+                            }
+                            with open(json_path, "w", encoding="utf-8") as jf:
+                                json.dump(metadata, jf, indent=4)
+                        except Exception as save_err:
+                            logger.warning(f"Failed to save enriched metadata for {char.name}: {save_err}")
+
+                        enriched.append(char)
+                except Exception as e:
+                    logger.warning(f"Failed to enrich metadata for {char.name}: {e}")
+
+            self.signals.result.emit(enriched)
+            self.signals.finished.emit()
+        except Exception as e:
+            logger.error(f"EnrichMetadataWorker error: {e}")
+            self.signals.error.emit(str(e))
+
 
 class PrefetchSignals(QObject):
     page_ready = Signal(int, list) # page_num, characters

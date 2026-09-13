@@ -121,38 +121,19 @@ class CharacterService:
 
         # Logic: We are at .../LIVE/USER/Client/0/CustomCharacters
         # We want to find .../PTU/... etc.
-        # This assumes the standard structure: <Root>/StarCitizen/<Env>/USER/Client/0/CustomCharacters
         
-        # Robust navigation: Search up for "StarCitizen" directory
+        # Robust navigation: Search up for "StarCitizen" directory or environment root
         sc_root = None
-        current = live_path
-        # Traverse up to 6 levels to be safe
-        for _ in range(6):
-            if current.name == "StarCitizen":
-                sc_root = current
+        for parent in [live_path] + list(live_path.parents):
+            if parent.name.lower() == "starcitizen":
+                sc_root = parent
                 break
-            current = current.parent
-            if current == current.parent: # Reached root drive
+            if parent.name in ["LIVE", "PTU", "EPTU", "TECH-PREVIEW"]:
+                sc_root = parent.parent
                 break
-        
-        if not sc_root:
-             # Fallback: assume strict relative path if standard folder structure
-             # LIVE / USER / Client / 0 / CustomCharacters -> 5 parents up to StarCitizen
-             if "StarCitizen" in live_path.parts:
-                 # This handles cases where user might have nested it differently but kept "StarCitizen" name
-                 # We already tried walking up, maybe the folder name isn't "StarCitizen"?
-                 # Let's try to assume the common 'Roberts Space Industries/StarCitizen' structure or just siblings of "LIVE"
-                 # Parents: .parent (0), .parent (Client), .parent (USER), .parent (LIVE)
-                 # Wait, LIVE is usually the env folder.
-                 # path = .../StarCitizen/LIVE/USER/Client/0/CustomCharacters
-                 # So LIVE is path.parents[4]
-                 pass
-             
-             # If we couldn't find "StarCitizen" folder specifically, let's try to find the "Env" folder parent
-             # usually "LIVE".
-             # If user set path to X:/CustomCharacters we are lost unless we guess.
-             # Let's try to go up 5 levels and assume that's the base for parallel envs.
-             sc_root = live_path.parents[5]
+
+        if not sc_root and len(live_path.parents) > 4:
+            sc_root = live_path.parents[4]
 
         deploy_targets = ["PTU", "EPTU", "TECH-PREVIEW"]
         found_targets = []
@@ -163,34 +144,16 @@ class CharacterService:
              found_targets.append(("Custom PTU", Path(custom_ptu)))
         
         # Verify which targets exist
-        for target in deploy_targets:
-            # We look for folders named PTU, EPTU parallel to the folder that contains "USER"
-            # Wait, strict structure is: StarCitizen / [LIVE|PTU] / USER / ...
-            # So we look for siblings of the directory that CONTAINS "USER".
-            # Usually live_path is .../LIVE/USER/Client/0/CustomCharacters
-            # live_path.parents[3] is .../LIVE/USER
-            # live_path.parents[4] is .../LIVE  <-- The Environment Folder
-            # So we want siblings of live_path.parents[4]
-            
-            # Let's be safer: Identify the environment directory.
-            # It's likely the one 5 levels up.
-            try:
-                env_dir_parent = live_path.parents[5] # .../StarCitizen
-                candidate_env = env_dir_parent / target
-                
+        if sc_root:
+            for target in deploy_targets:
+                candidate_env = sc_root / target
                 if candidate_env.exists():
-                    # Construct full path
                     target_full = candidate_env / "USER" / "Client" / "0" / "CustomCharacters"
-                    
-                    # Ensure it exists (create if needed, if parent env exists)
                     try:
                         target_full.mkdir(parents=True, exist_ok=True)
                         found_targets.append((target, target_full))
                     except Exception as e:
                         logger.warning(f"Could not create dir for {target}: {e}")
-            except IndexError:
-                # Path too short?
-                continue
 
         if not found_targets:
             return 0, 0, []

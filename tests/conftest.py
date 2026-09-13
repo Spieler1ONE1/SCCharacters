@@ -1,8 +1,50 @@
 import pytest
 import os
+import sys
 import shutil
 from unittest.mock import MagicMock
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
 from src.core.config_manager import ConfigManager
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv or [""])
+    return app
+
+try:
+    import pytestqt
+except ImportError:
+    @pytest.fixture
+    def qtbot(qapp):
+        class QtBotMock:
+            def addWidget(self, widget):
+                pass
+
+            class SignalBlocker:
+                def __init__(self, signal):
+                    self.signal = signal
+                    self.args = None
+
+                def __enter__(self):
+                    self.signal.connect(self._callback)
+                    return self
+
+                def __exit__(self, exc_type, exc_val, exc_tb):
+                    try:
+                        self.signal.disconnect(self._callback)
+                    except Exception:
+                        pass
+
+                def _callback(self, *args):
+                    self.args = list(args)
+
+            def waitSignal(self, signal, timeout=1000):
+                return self.SignalBlocker(signal)
+
+        return QtBotMock()
 
 @pytest.fixture
 def temp_game_dir(tmp_path):

@@ -58,8 +58,13 @@ from src.utils.sound_manager import SoundManager
 
 
 from src.ui.frameless_window import FramelessWindow
-from src.ui.controllers.navigation_controller import NavigationController
-from src.ui.controllers.installation_controller import InstallationController
+from src.ui.controllers import (
+    NavigationController,
+    InstallationController,
+    BackupController,
+    DeploymentController,
+    LoadoutController,
+)
 
 class MainWindow(FramelessWindow):
     EXIT_CODE_REBOOT = 2506
@@ -107,12 +112,6 @@ class MainWindow(FramelessWindow):
 
         # 3. Recargar Datos (Background)
         self.initial_load()
-
-    def resizeEvent(self, event):
-        # Trigger hover refresh on resize (especially effective for maximize/restore)
-        QTimer.singleShot(0, self._force_hover_update)
-        QTimer.singleShot(100, self._force_hover_update) # Double tap for safety
-        super().resizeEvent(event)
 
     def changeEvent(self, event):
         if event.type() == QEvent.WindowStateChange:
@@ -255,11 +254,28 @@ class MainWindow(FramelessWindow):
         # --- Controllers ---
         self.navigation = NavigationController(self)
         self.installation_controller = InstallationController(self.character_service, self.downloader, self.threadpool, self)
+        self.backup_controller = BackupController(self.character_service, self)
+        self.deployment_controller = DeploymentController(self.character_service, self.config_manager, self)
+        self.loadout_controller = LoadoutController(self.character_service, self.collection_manager, self)
         
         # Connect Controller Signals
         self.installation_controller.install_started.connect(lambda msg: self.status_label.setText(msg))
         self.installation_controller.install_finished.connect(self._on_controller_install_finished)
         self.installation_controller.uninstall_finished.connect(self._on_controller_uninstall_finished)
+
+        self.backup_controller.backup_started.connect(lambda msg: self.status_label.setText(msg))
+        self.backup_controller.backup_finished.connect(self._on_backup_finished)
+        self.backup_controller.characters_restored.connect(self._on_characters_restored)
+
+        self.deployment_controller.deployment_started.connect(lambda msg: self.status_label.setText(msg))
+        self.deployment_controller.deployment_finished.connect(self._on_deployment_finished)
+        self.deployment_controller.game_launch_started.connect(lambda msg: self.show_toast("Launcher", msg))
+        self.deployment_controller.game_launch_failed.connect(lambda err: QMessageBox.critical(self, "Launch Error", err))
+
+        self.loadout_controller.loadout_deployment_started.connect(lambda name: self.status_label.setText(f"Deploying loadout: {name}..."))
+        self.loadout_controller.loadout_deployed.connect(self._on_loadout_deployed)
+        self.loadout_controller.loadout_deployment_failed.connect(self._on_loadout_deployment_failed)
+        self.loadout_controller.bulk_add_finished.connect(self._on_bulk_add_finished)
         
         # Automation Service
         self.automation_service = AutomationService(self.config_manager, self.character_service)
@@ -558,6 +574,9 @@ class MainWindow(FramelessWindow):
     # --- Frameless Window Logic inherited from FramelessWindow ---
 
     def resizeEvent(self, event):
+        # Trigger hover refresh on resize (especially effective for maximize/restore)
+        QTimer.singleShot(0, self._force_hover_update)
+
         if hasattr(self, 'drag_overlay'):
              self.drag_overlay.resize(self.size())
              
@@ -698,78 +717,9 @@ class MainWindow(FramelessWindow):
 
 
     def deploy_to_ptu(self):
-        """Copies characters from current (LIVE) to PTU/EPTU/TECH-PREVIEW if they exist using CharacterService."""
-        try:
-            count, num_envs, found_targets = self.character_service.deploy_to_ptu()
-            
-            if count == 0 and num_envs == 0:
-                 QMessageBox.information(self, self.tr("title_deploy"), self.tr("no_ptu_found"))
-                 return
-            
-            if count == 0: 
-                 # Envs found but no chars? or logic flow quirk.
-                 # Actually service returns (0, len, list) if confirmed? 
-                 # Ah, service doesn't ask for confirmation. Use return values to ask confirmation here in UI.
-                 pass
+        """Copies characters from current (LIVE) to PTU/EPTU/TECH-PREVIEW using DeploymentController."""
+        self.deployment_controller.deploy_to_ptu()
 
-            # Update: The service logic runs immediately. We should SPLIT it if we want confirmation in UI.
-            # But wait, looking at my service code: it doesn't ask confirmation. It creates list, then copies.
-            # I should have made it return candidates first!
-            # Modification: I will implement the check/confirm here using a helper in service if I could, 
-            # but since I already wrote the service to just DO it (my bad on step 1), I will check validity first or just run it?
-            # The USER requested confirmation dialog in the original code. 
-            # I should rely on the services 'deploy_to_ptu' BUT it currently DOES EVERYTHING.
-            # Let's fix this by wrapping it or modifying service behavior.
-            # Better approach: The service calls `shutil.copy`. 
-            # To preserve the Dialog, I will catch the list of targets from service logic?
-            # Actually, I'll just use the service to get targets, then ask, then execute copy.
-            # But the service `deploy_to_ptu` does it all. 
-            # Lets treat the service as an "Action Executor".
-            
-            # Re-reading original requirement: "Copies characters... if they exist". 
-            # I will invoke the method. But I need to ASK USER first.
-            # The service I wrote `deploy_to_ptu` attempts to copy immediately.
-            # I will assume for now I can let it run or I should simple alert.
-            # Actually, I will rewrite the local method to find targets (using logic I know) 
-            # OR better: I will accept that the service does the job effectively.
-            # BUT the user experience needs the confirmation.
-            
-            # Let's do a quick 'dry run' or check manually here since `CharacterService` API didn't expose 'get_targets'.
-            # I will call a simplified version here or trust the logic.
-            # Wait, I can't easily change the service file in this same step without multiple tools.
-            # I will implement 'get_targets' logic here using Pathlib to decide, and then call service?
-            # No, that defeats the purpose.
-            # I'll just let the service run IF the user agrees. But I don't know if targets exist until I look.
-            
-            # I'll stick to the original behavior: Check targets -> Ask -> Copy.
-            # Since my `deploy_to_ptu` in service returns (count, envs, list) *after* doing it, 
-            # I should have separated it.
-            # For now, I will modify the service on the fly? No.
-            # I'll modify the `deploy_to_ptu` in `MainWindow` to be a "Try Deploy" that catches the "No environments" case.
-            # Actually, I'll re-implement the 'Check' locally using `self.character_service.get_game_path()` and `pathlib` 
-            # to show off the improvement, then call the service if I can?
-            # No, I'll just rewriting the service method was the right call.
-            # Since I can't undo the service file write easily, lets update `deploy_to_ptu` to just do the job 
-            # and show success. The confirmation is nice but if I moved logic to service, I might have lost the interactive part unless I pass a callback (which I didn't).
-            # To Fix: I will just execute it and show result. "Attempting to deploy... Done."
-            # Or better: I will just use `deploy_to_ptu` and if it did nothing (0 targets), warn.
-            # If it did something, show success. 
-            # The confirmation dialog is lost in this transition unless I parse the service again.
-            # Let's keep it simple: Just run it and report. It's a "Deploy" button after all.
-            # "Deploying to all available environments..."
-            
-            count, num_envs, target_names = self.character_service.deploy_to_ptu()
-            
-            if num_envs == 0:
-                QMessageBox.information(self, self.tr("title_deploy"), self.tr("no_ptu_found"))
-            else:
-                 env_str = ", ".join(target_names)
-                 self.show_toast(self.tr("success"), self.tr("msg_deploy_success").format(count=count, envs=num_envs))
-                 QMessageBox.information(self, self.tr("title_deploy"), 
-                                       f"Deployed {count} characters to: {env_str}")
-
-        except Exception as e:
-            QMessageBox.critical(self, self.tr("error"), f"{self.tr('deploy_error', error=str(e))}")
 
 
 
@@ -867,6 +817,43 @@ class MainWindow(FramelessWindow):
              # Actually, let's just refresh installed tab which triggers 'model_updated' -> online tab sync.
         else:
             QMessageBox.warning(self, self.tr("error"), message)
+
+    def _on_backup_finished(self, success: bool, message: str):
+        if success:
+            self.show_toast(self.tr("success"), message)
+            self.status_label.setText(self.tr("ready"))
+        else:
+            QMessageBox.critical(self, self.tr("error"), message)
+            self.status_label.setText(self.tr("error"))
+
+    def _on_characters_restored(self, count: int):
+        self.load_installed_characters()
+
+    def _on_deployment_finished(self, success: bool, message: str, count: int, target_names: list):
+        if not success and count == 0 and not target_names:
+            QMessageBox.information(self, self.tr("title_deploy"), message)
+        elif success:
+            self.show_toast(self.tr("success"), self.tr("msg_deploy_success").format(count=count, envs=len(target_names)))
+            QMessageBox.information(self, self.tr("title_deploy"), message)
+        else:
+            QMessageBox.critical(self, self.tr("error"), message)
+        self.status_label.setText(self.tr("ready"))
+
+    def _on_loadout_deployed(self, collection_name: str, deployed: int, stored: int):
+        self.show_toast("Loadout Deployed", f"Active: {deployed}, Stored: {stored}")
+        self.sound_manager.play_success()
+        self.refresh_installed_data()
+        self.status_label.setText(self.tr("ready"))
+
+    def _on_loadout_deployment_failed(self, collection_name: str, error_msg: str):
+        self.show_toast("Deployment Error", error_msg)
+        self.sound_manager.play_error()
+        self.status_label.setText(self.tr("error"))
+
+    def _on_bulk_add_finished(self, collection_name: str, count: int):
+        self.show_toast(self.tr("success"), f"Added {count} characters to {collection_name}")
+        self.installed_tab.refresh_collections_ui()
+
 
     def uninstall_multiple_characters(self, characters):
         # Already confirmed in InstalledTab
@@ -1027,50 +1014,11 @@ class MainWindow(FramelessWindow):
 
 
     def export_backup(self):
-        try:
-            from PySide6.QtWidgets import QFileDialog
-            from datetime import datetime
-            
-            # Ask where to save
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"StarCitizen_Characters_Backup_{timestamp}.zip"
-            
-            path, _ = QFileDialog.getSaveFileName(self, self.tr("menu_backup"), filename, "Zip Files (*.zip)")
-            
-            if not path:
-                return
-                 
-            self.status_label.setText("Creating backup...")
-            
-            self.character_service.create_backup(path)
-                             
-            self.show_toast(self.tr("backup_created_title"), self.tr("backup_created_msg", path=os.path.basename(path)))
-            self.status_label.setText(self.tr("ready"))
-            
-        except Exception as e:
-            QMessageBox.critical(self, self.tr("error"), self.tr("backup_error", error=str(e)))
-            self.status_label.setText(self.tr("error"))
+        self.backup_controller.export_backup(self)
 
     def import_backup(self):
-        try:
-            from PySide6.QtWidgets import QFileDialog
-            
-            path, _ = QFileDialog.getOpenFileName(self, self.tr("import_backup_title"), "", "Zip Files (*.zip)")
-            
-            if not path:
-                return
-                
-            self.status_label.setText("Restoring backup...")
-            
-            count = self.character_service.restore_backup(path)
-            
-            self.show_toast(self.tr("success"), self.tr("import_success", count=count))
-            self.status_label.setText(self.tr("ready"))
-            self.load_installed_characters()
-            
-        except Exception as e:
-            QMessageBox.critical(self, self.tr("error"), self.tr("import_error", error=str(e)))
-            self.status_label.setText(self.tr("error"))
+        self.backup_controller.import_backup(self)
+
 
     def setup_menu(self):
         menubar = self.custom_menu_bar
@@ -1358,116 +1306,15 @@ class MainWindow(FramelessWindow):
 
 
     def on_bulk_add_collection(self, characters, collection_name):
-        count = 0
-        for char in characters:
-            # We use name as ID for collection manager
-            self.collection_manager.add_to_collection(collection_name, char.name)
-            count += 1
-            
-        self.show_toast(self.tr("success"), f"Added {count} characters to {collection_name}")
-        self.installed_tab.refresh_collections_ui()
+        self.loadout_controller.bulk_add_to_collection(characters, collection_name)
 
     def on_deploy_loadout(self, collection_name):
-        self.status_label.setText(f"Deploying loadout: {collection_name}...")
-        
-        # Run in thread? Service might be slow if moving many files.
-        # For now synchronous is safer for file ops to prevent races.
-        try:
-            deployed, stored = self.character_service.deploy_collection_as_loadout(collection_name, self.collection_manager)
-            self.show_toast("Loadout Deployed", f"Active: {deployed}, Stored: {stored}")
-            self.sound_manager.play_success()
-            
-            # Refresh tabs
-            self.refresh_installed_data()
-            self.status_label.setText(self.tr("ready"))
-            
-        except Exception as e:
-            self.show_toast("Deployment Error", str(e))
-            self.sound_manager.play_error()
+        self.loadout_controller.deploy_loadout(collection_name)
 
     def launch_game(self):
-        """Attempts to launch the RSI Launcher or Star Citizen."""
-        try:
-            game_path = self.config_manager.get_game_path()
-            if not game_path:
-                 QMessageBox.warning(self, "Launch Error", "Game path not configured.")
-                 return
+        """Attempts to launch the RSI Launcher or Star Citizen via DeploymentController."""
+        self.deployment_controller.launch_game()
 
-            path_obj = Path(game_path)
-            
-            # --- Strategy 1: Find RSI Launcher (Sibling to StarCitizen folder) ---
-            # We expect path to be deep: .../StarCitizen/LIVE/USER/Client/0/CustomCharacters
-            
-            # Walk up until we find "StarCitizen" folder name
-            root_sc_dir = None
-            current = path_obj
-            # Go up max 6 levels
-            for _ in range(7): 
-                if current.name.lower() == "starcitizen":
-                    root_sc_dir = current
-                    break
-                if len(current.parts) < 2: break # Root reached
-                current = current.parent
-            
-            launcher_path = None
-            
-            if root_sc_dir:
-                # root_sc_dir is e.g. "X:/Games/StarCitizen"
-                # parent is "X:/Games" or "X:/Program Files/Roberts Space Industries"
-                install_root = root_sc_dir.parent
-                
-                # Check for standard RSI Launcher folders next to "StarCitizen"
-                candidates = [
-                    install_root / "RSI Launcher" / "RSI Launcher.exe",
-                    install_root / "RSI Launcher" / "launcher" / "RSI Launcher.exe",
-                    # Common default default
-                    Path("C:/Program Files/Roberts Space Industries/RSI Launcher/RSI Launcher.exe")
-                ]
-                
-                for cand in candidates:
-                    if cand.exists():
-                        launcher_path = cand
-                        break
-            
-            # --- Strategy 2: Find Game Exe (Fallback) ---
-            # LIVE/Bin64/StarCitizen.exe
-            game_exe_path = None
-            
-            # Find Environment dir (LIVE/PTU) from the configured path
-            env_dir = None
-            curr = path_obj
-            for _ in range(6):
-                if curr.name in ["LIVE", "PTU", "EPTU", "TECH-PREVIEW"]:
-                    env_dir = curr
-                    break
-                if len(curr.parts) < 2: break
-                curr = curr.parent
-            
-            if env_dir:
-                game_exe_path = env_dir / "Bin64" / "StarCitizen.exe"
-
-            # --- Execute ---
-            if launcher_path and launcher_path.exists():
-                self.show_toast("Launcher", f"Starting {launcher_path.name}...")
-                os.startfile(launcher_path)
-                return
-
-            if game_exe_path and game_exe_path.exists():
-                self.show_toast("Game Client", "Launcher not found. Starting StarCitizen.exe directly...")
-                os.startfile(game_exe_path)
-                return
-            
-            # Failed
-            msg = "Could not automatically find 'RSI Launcher.exe' or 'StarCitizen.exe'.\n\n"
-            if root_sc_dir:
-                msg += f"Detected Game Root: {root_sc_dir}\n"
-            else:
-                msg += "Could not detect 'StarCitizen' folder in path tree.\n"
-                
-            QMessageBox.warning(self, "Launch Failed", msg)
-
-        except Exception as e:
-            QMessageBox.critical(self, "Launch Error", f"An error occurred: {str(e)}")
 
 
 
