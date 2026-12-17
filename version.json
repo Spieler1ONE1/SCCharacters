@@ -2,5 +2,5 @@
     "latest_version": "2.4.0",
     "download_url": "https://github.com/Spieler1ONE1/SCCharacters/releases/latest/download/SCCharacters.exe",
     "changelog": "- Binary .chf integrity inspector and SHA-256 duplicate detection.\\n- Multi-environment synchronization (LIVE -> PTU/EPTU/EVO) with deduplication.\\n- Fleet Collections: persistent favorites, archetype tags and notes indexed by SHA-256.\\n- Live radar character watcher with 450ms debounce and in-game auto-backup.\\n- Two-tier asynchronous thumbnail cache (L1 RAM 64MB + L2 LocalAppData disk).\\n- Web protocol biometrics:// for instant one-click preset installation.",
-    "sha256": "5C8F9E1CB9C859E57E79506B3ABA495221ECD2417D84916910000077998D1BFAB"
+    "sha256": "363700DEE5DF3977D4497B800003DC816EACC8E31392071F4CFE88618DFE797B"
 }
