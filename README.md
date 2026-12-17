@@ -59,6 +59,10 @@
    - *Note: You may need to bypass Windows SmartScreen as this is a new unsigned application.*
    - *No installation required - it's a portable app.*
 
+### Changelog
+
+Patch notes for every version live in [CHANGELOG.md](CHANGELOG.md) and in the [GitHub Releases](https://github.com/Spieler1ONE1/SCCharacters/releases).
+
 ---
 
 ## 🛠️ Build from Source (Developers)
