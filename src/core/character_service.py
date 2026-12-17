@@ -457,7 +457,7 @@ class CharacterService:
                         chf_path = storage_path / f"{stem}.chf"
                         if chf_path.exists():
                             storage_map[name] = (chf_path, json_file)
-            except: 
+            except (OSError, ValueError): 
                 continue
                 
         # Also map by filename just in case collection stores IDs

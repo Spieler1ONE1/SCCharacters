@@ -3,6 +3,7 @@ import os
 import shutil
 import logging
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
 from datetime import datetime
 
 # Add project root to sys.path
@@ -47,6 +48,9 @@ logging.basicConfig(level=logging.INFO,
                     ])
 
 def main():
+    # QtWebEngine (used by the Create tab and news reader) requires a shared
+    # OpenGL context; the attribute MUST be set before QApplication exists.
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     
     # Set app metadata
@@ -66,6 +70,13 @@ def main():
     window = MainWindow()
     window.show()
     
+    # Handle biometrics:// URI if passed in command line arguments
+    for arg in sys.argv[1:]:
+        if arg.lower().startswith("biometrics:"):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(600, lambda u=arg: window.handle_protocol_uri(u))
+            break
+
     return app.exec()
 
 def exception_hook(exctype, value, traceback):

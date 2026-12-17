@@ -58,7 +58,8 @@ class BackupManager:
                 try:
                     with open(manifest_path, 'r') as f:
                         history = json.load(f)
-                except: pass
+                except (OSError, ValueError) as e:
+                    logger.warning(f"Could not read backup history {manifest_path}: {e}")
                 
             entry = {
                 "timestamp": timestamp,
@@ -74,11 +75,16 @@ class BackupManager:
                 to_remove = history[10:]
                 history = history[:10]
                 for old in to_remove:
+                    filename = old.get("filename") if isinstance(old, dict) else None
+                    if not filename:
+                        continue
+                    old_file = os.path.join(char_backup_dir, filename)
                     try:
-                        old_file = os.path.join(char_backup_dir, old["filename"])
-                        if os.path.exists(old_file): os.remove(old_file)
+                        if os.path.exists(old_file):
+                            os.remove(old_file)
                         # Remove companion json check omitted for brevity or implement if critical
-                    except: pass
+                    except OSError as e:
+                        logger.warning(f"Could not remove old backup {old_file}: {e}")
             
             with open(manifest_path, 'w') as f:
                 json.dump(history, f, indent=4)

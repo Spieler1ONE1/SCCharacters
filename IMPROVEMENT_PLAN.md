@@ -24,8 +24,16 @@ Este documento describe el plan para implementar las mejoras sugeridas de arquit
 - [x] Refactorizar `MainWindow` para usar estos controladores en lugar de métodos monolíticos directos.
 
 ## 4. Mejoras de UI/UX
-- [ ] Revisar y mejorar feedback asíncrono (asegurar que no haya operaciones bloqueantes en el hilo principal).
+- [x] Revisar y mejorar feedback asíncrono (asegurar que no haya operaciones bloqueantes en el hilo principal).
+  - Descarga de imágenes del changelog movida a `ImageEmbedWorker` (QThread) con caché por URL.
+  - Verificado: no quedan `requests.*`/`time.sleep` bloqueantes en `src/ui` (las descargas del core ya usan workers o `Popen` no bloqueante).
 - [ ] Verificar navegación por teclado básica.
+
+## 5. Robustez y Calidad (sesión 2026-12)
+- [x] `ConfigManager`: escritura atómica (temp + `os.replace`), UTF-8 explícito, merge con defaults, fallback si `game_path` es null y comprobación real de escritura (os.access no es fiable en Windows).
+- [x] Tests herméticos (no dependen de la instalación de Star Citizen del host) y cobertura de corrupción de config, JSON no-dict y roundtrip non-ASCII.
+- [x] Qt WebEngine: `Qt.AA_ShareOpenGLContexts` antes de crear `QApplication` (main y tests) y teardown determinista de widgets en tests (eliminaba crashes intermitentes de acceso a memoria).
+- [x] Eliminados todos los `except:` desnudos en `src/` (cazan ahora errores concretos y los relevantes se registran en el log).
 
 ---
 **Estado**: Refactorización de Controladores Completada

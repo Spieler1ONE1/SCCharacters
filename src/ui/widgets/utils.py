@@ -13,7 +13,7 @@ def setup_localized_context_menu(widget):
     if widget.property("_ctx_menu_connected"):
         try:
             widget.customContextMenuRequested.disconnect() 
-        except: 
+        except (RuntimeError, TypeError): 
             pass
         
     widget.customContextMenuRequested.connect(lambda pos: _show_edit_menu(widget, pos))

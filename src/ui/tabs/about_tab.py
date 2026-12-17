@@ -10,42 +10,41 @@ from src.ui.tabs.changelog_tab import ChangelogTab
 from src.ui.widgets.auto_scroll_area import AutoScrollArea
 
 class TechButton(QPushButton):
-    """Minimalist Sci-Fi Button with Hover Glow Effect"""
-    def __init__(self, text, url, accent_color="#3b82f6", parent=None):
+    """Link button styled like the rest of the app: neutral card, accent on hover."""
+    def __init__(self, text, url, parent=None):
         super().__init__(text, parent)
         self.url = url
-        self.accent_color = accent_color
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setFixedHeight(45)
+        self.setFixedHeight(44)
         self.clicked.connect(self.open_link)
-        self.update_style()
-        
-    def update_style(self):
+        self.update_theme(True)
+
+    def update_theme(self, is_dark):
+        c = ThemeColors("light" if not is_dark else "default")
         self.setStyleSheet(f"""
             QPushButton {{
-                background-color: rgba(20, 30, 40, 0.4);
-                color: {self.accent_color};
-                border: 1px solid rgba(255,255,255,0.1);
-                border-left: 3px solid {self.accent_color};
-                border-radius: 4px;
+                background-color: {c.bg_secondary};
+                color: {c.text_primary};
+                border: 1px solid {c.border};
+                border-radius: 8px;
                 font-family: 'Segoe UI', sans-serif;
                 font-weight: 600;
                 font-size: 13px;
-                padding-left: 15px;
+                padding: 0 16px;
                 text-align: left;
             }}
             QPushButton:hover {{
-                background-color: rgba({int(self.accent_color[1:3], 16)}, {int(self.accent_color[3:5], 16)}, {int(self.accent_color[5:7], 16)}, 0.1);
-                border: 1px solid {self.accent_color};
-                border-left: 5px solid {self.accent_color};
-                color: #fff;
+                background-color: {c.bg_tertiary};
+                border: 1px solid {c.accent};
+                color: #ffffff;
             }}
             QPushButton:pressed {{
-                background-color: {self.accent_color};
-                color: #000;
+                background-color: {c.accent};
+                border: 1px solid {c.accent};
+                color: #ffffff;
             }}
         """)
-        
+
     def open_link(self):
         QDesktopServices.openUrl(QUrl(self.url))
 
@@ -89,9 +88,11 @@ class CreditsWidget(QWidget):
         network_layout.setSpacing(15)
         
         # Sub-header style (reused)
+        self.section_labels = []
+
         def create_sub_header(text):
-            lbl = QLabel(text)
-            lbl.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 1px; font-family: 'Courier New';")
+            lbl = QLabel(text.upper())
+            self.section_labels.append(lbl)
             return lbl
 
         # > DATA SOURCES
@@ -100,8 +101,8 @@ class CreditsWidget(QWidget):
         grid_sources = QGridLayout()
         grid_sources.setSpacing(10)
         
-        btn_source = TechButton(self.tr("credits_database"), "https://www.star-citizen-characters.com", "#22d3ee")
-        btn_app = TechButton(self.tr("credits_app_portal"), "https://starchar.app", "#ec4899")
+        btn_source = TechButton(self.tr("credits_database"), "https://www.star-citizen-characters.com")
+        btn_app = TechButton(self.tr("credits_app_portal"), "https://starchar.app")
         
         grid_sources.addWidget(btn_source, 0, 0)
         grid_sources.addWidget(btn_app, 0, 1)
@@ -115,11 +116,11 @@ class CreditsWidget(QWidget):
         grid_socials.setSpacing(10)
         
         # Columns
-        btn_yt1 = TechButton("YOUTUBE: SpielerWAN", "https://www.youtube.com/@SpielerWAN", "#ef4444")
-        btn_yt2 = TechButton("YOUTUBE: SCpi9", "https://www.youtube.com/@SCpi9", "#ef4444")
-        btn_twitch = TechButton("TWITCH: Live Feed", "https://www.twitch.tv/spielerwan", "#a855f7")
-        btn_twitter = TechButton(self.tr("credits_comms"), "https://x.com/SpielerWAN", "#3b82f6")
-        btn_discord = TechButton(self.tr("credits_discord"), "https://discord.gg/TGjCmzHR", "#5865F2")
+        btn_yt1 = TechButton("YOUTUBE: SpielerWAN", "https://www.youtube.com/@SpielerWAN")
+        btn_yt2 = TechButton("YOUTUBE: SCpi9", "https://www.youtube.com/@SCpi9")
+        btn_twitch = TechButton("TWITCH: Live Feed", "https://www.twitch.tv/spielerwan")
+        btn_twitter = TechButton(self.tr("credits_comms"), "https://x.com/SpielerWAN")
+        btn_discord = TechButton(self.tr("credits_discord"), "https://discord.gg/TGjCmzHR")
         
         grid_socials.addWidget(btn_yt1, 0, 0)
         grid_socials.addWidget(btn_yt2, 0, 1)
@@ -199,23 +200,6 @@ class CreditsWidget(QWidget):
         self.legal_label.setWordWrap(True)
         self.legal_label.setOpenExternalLinks(True)
         self.legal_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        
-        legal_text = f"""
-            <div style='color: #64748b; font-size: 10px; font-family: Segoe UI; line-height: 120%;'>
-                <p>
-                    <b>{self.tr('legal_fan_project')}</b><br>
-                    <span style='color: #475569;'>{self.tr('legal_not_affiliated')}</span>
-                </p>
-                <p>
-                    <a href='https://robertsspaceindustries.com/' style='color: #3b82f6; text-decoration: none;'>{self.tr('legal_official_site')}</a> | 
-                    <a href='https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ' style='color: #3b82f6; text-decoration: none;'>{self.tr('legal_fandom_faq')}</a>
-                </p>
-                <p style='color: #334155; font-size: 9px;'>
-                     {self.tr('legal_trademarks')}
-                </p>
-            </div>
-        """
-        self.legal_label.setText(legal_text)
         footer_layout.addWidget(self.legal_label)
         
         layout.addWidget(footer_container)
@@ -226,6 +210,7 @@ class CreditsWidget(QWidget):
 
     def animate_in(self):
         items = [self.header_container, self.network_container, self.referral_frame, self.badge_label]
+        self._animated_items = items
         self.anim_group = QParallelAnimationGroup(self)
         
         delay = 0
@@ -247,43 +232,94 @@ class CreditsWidget(QWidget):
             self.anim_group.addAnimation(seq)
             delay += 100
             
+        # Opacity effects force software rendering of their subtree and cause
+        # text to vanish while scrolling, so drop them once the intro ends.
+        self.anim_group.finished.connect(self._clear_animation_effects)
         self.anim_group.start()
+
+    def _clear_animation_effects(self):
+        for item in getattr(self, "_animated_items", []):
+            item.setGraphicsEffect(None)
         
     def update_theme(self, is_dark):
-        c = ThemeColors(is_dark)
-        
-        # Minimalist Header
-        self.title_label.setStyleSheet(f"color: {c.text_disabled}; font-family: 'Courier New'; font-size: 12px; font-weight: bold; letter-spacing: 2px;")
-        self.name_label.setStyleSheet(f"color: {c.text_primary}; font-family: 'Segoe UI'; font-size: 42px; font-weight: 900; letter-spacing: -1px;")
+        c = ThemeColors("light" if not is_dark else "default")
 
-        
-        # Referral Panel
+        # Use the app background so the credits screen blends with the window
+        # (the scroll viewport otherwise paints the system palette color).
+        self.setObjectName("CreditsRoot")
+        self.setStyleSheet(f"QWidget#CreditsRoot {{ background-color: {c.bg_primary}; }}")
+
+        # Header: tech eyebrow + creator name, consistent with the app typography
+        self.title_label.setStyleSheet(
+            f"color: {c.text_secondary}; font-family: 'Consolas', monospace; "
+            f"font-size: 11px; font-weight: bold; letter-spacing: 3px;"
+        )
+        self.name_label.setStyleSheet(
+            f"color: {c.text_primary}; font-family: 'Segoe UI'; "
+            f"font-size: 34px; font-weight: 800; letter-spacing: 0px;"
+        )
+
+        # Section sub-headers
+        for lbl in self.section_labels:
+            lbl.setStyleSheet(
+                f"color: {c.text_secondary}; font-size: 11px; font-weight: bold; "
+                f"letter-spacing: 2px; font-family: 'Segoe UI';"
+            )
+
+        # Link buttons
+        for btn in self.findChildren(TechButton):
+            btn.update_theme(is_dark)
+
+        # Referral Panel (accent card, same language as the app's action buttons)
         self.referral_frame.setStyleSheet(f"""
             QFrame#RefPanel {{
-                background-color: rgba(251, 191, 36, 0.05);
-                border: 1px solid rgba(251, 191, 36, 0.2);
-                border-radius: 8px;
+                background-color: rgba(99, 102, 241, 0.08);
+                border: 1px solid rgba(99, 102, 241, 0.30);
+                border-radius: 12px;
             }}
         """)
-        
-        self.ref_title_label.setStyleSheet("color: #fbbf24; font-size: 16px; font-weight: 900; letter-spacing: 1px; font-family: 'Segoe UI';")
+        self.ref_title_label.setStyleSheet(
+            f"color: {c.accent_hover}; font-size: 15px; font-weight: 800; "
+            f"letter-spacing: 1px; font-family: 'Segoe UI';"
+        )
         self.ref_desc_label.setStyleSheet(f"color: {c.text_secondary}; font-size: 13px;")
-        
+
         self.ref_code_btn.setStyleSheet(f"""
             QPushButton {{
-                background-color: rgba(251, 191, 36, 0.1);
-                color: #fbbf24;
-                border: 1px dashed #fbbf24;
-                border-radius: 4px;
-                font-family: 'Courier New';
-                font-size: 18px;
+                background-color: {c.accent};
+                color: #ffffff;
+                border: 1px solid {c.accent};
+                border-radius: 8px;
+                font-family: 'Consolas', monospace;
+                font-size: 17px;
                 font-weight: bold;
+                letter-spacing: 1px;
             }}
             QPushButton:hover {{
-                background-color: #fbbf24;
-                color: #000;
-                border: 1px solid #fbbf24;
+                background-color: {c.accent_hover};
+                border: 1px solid {c.accent_hover};
             }}
+            QPushButton:pressed {{
+                background-color: {c.accent_pressed};
+                border: 1px solid {c.accent_pressed};
+            }}
+        """)
+
+        # Legal footer
+        self.legal_label.setText(f"""
+            <div style='color: {c.text_secondary}; font-size: 10px; font-family: Segoe UI; line-height: 120%;'>
+                <p>
+                    <b>{self.tr('legal_fan_project')}</b><br>
+                    <span style='color: {c.text_disabled};'>{self.tr('legal_not_affiliated')}</span>
+                </p>
+                <p>
+                    <a href='https://robertsspaceindustries.com/' style='color: {c.accent_hover}; text-decoration: none;'>{self.tr('legal_official_site')}</a> | 
+                    <a href='https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ' style='color: {c.accent_hover}; text-decoration: none;'>{self.tr('legal_fandom_faq')}</a>
+                </p>
+                <p style='color: {c.text_disabled}; font-size: 9px;'>
+                     {self.tr('legal_trademarks')}
+                </p>
+            </div>
         """)
 
 class AboutTab(QWidget):
@@ -325,7 +361,10 @@ class AboutTab(QWidget):
         self.credits_widget = CreditsWidget()
         self.credits_scroll = AutoScrollArea(self)
         self.credits_scroll.setWidget(self.credits_widget)
-        self.credits_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        self.credits_scroll.setStyleSheet(
+            "QScrollArea { border: none; background: transparent; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
 
         self.changelog_widget = ChangelogTab(self.current_version)
         

@@ -147,7 +147,7 @@ class RouletteDialog(QDialog):
         # Ensure we don't have multiple connections
         try:
             self.scale_anim.finished.disconnect()
-        except:
+        except (RuntimeError, TypeError):
             pass
             
         self.scale_anim.finished.connect(self._finish_closing)

@@ -666,13 +666,37 @@ class CharacterCard(QFrame):
         self.btn_delete.clicked.connect(self.on_delete)
         self.btn_delete.hide()
         
+        self.btn_fav = QPushButton("★")
+        self.btn_fav.setObjectName("favButton")
+        self.btn_fav.setFixedSize(36, 34)
+        self.btn_fav.setCursor(Qt.PointingHandCursor)
+        self.btn_fav.setToolTip(translator.get("toggle_favorite"))
+        self.btn_fav.setStyleSheet("background-color: #1e293b; color: #64748b; border: 1px solid #334155; border-radius: 4px; font-size: 15px;")
+        self.btn_fav.clicked.connect(self._on_fav_button_clicked)
+        self.is_favorite = False
+
         btn_layout.addWidget(self.btn_install)
+        btn_layout.addWidget(self.btn_fav)
         btn_layout.addWidget(self.btn_delete)
         
         if self.character.status == "installed":
              self.mark_installed()
              
         layout.addLayout(btn_layout)
+
+    def _on_fav_button_clicked(self):
+        new_fav = not getattr(self, "is_favorite", False)
+        self.set_favorite(new_fav)
+        self.fav_clicked.emit(self.character, new_fav)
+
+    def set_favorite(self, is_fav: bool):
+        self.is_favorite = is_fav
+        if is_fav:
+            self.btn_fav.setStyleSheet("background-color: #854d0e; color: #facc15; border: 1px solid #facc15; border-radius: 4px; font-size: 15px;")
+            self.btn_fav.setToolTip("★ Favorito")
+        else:
+            self.btn_fav.setStyleSheet("background-color: #1e293b; color: #64748b; border: 1px solid #334155; border-radius: 4px; font-size: 15px;")
+            self.btn_fav.setToolTip(translator.get("toggle_favorite"))
         
     def load_image(self):
         if self.character.image_url:
@@ -867,5 +891,5 @@ class CharacterCard(QFrame):
             ts_str = date_str.replace("Z", "+00:00")
             dt = datetime.fromisoformat(ts_str)
             return dt.strftime("%Y-%m-%d")
-        except:
+        except (ValueError, TypeError):
             return ""

@@ -140,7 +140,8 @@ class NewsFetcher:
         if pub_date_str:
             try:
                 date_obj = parsedate_to_datetime(pub_date_str)
-            except: pass
+            except (TypeError, ValueError, OverflowError):
+                date_obj = None
 
         image_url = None
         enclosure = item.find("enclosure")

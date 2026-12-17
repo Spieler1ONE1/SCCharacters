@@ -2,27 +2,35 @@ import pytest
 from unittest.mock import MagicMock
 from src.core.workers import InstalledCharactersWorker, EnrichMetadataWorker
 from src.core.models import Character
-from src.ui.tabs.create_tab import CreateTab
 from src.core.config_manager import ConfigManager
 
 def test_create_tab_lazy_loading(qapp, tmp_path):
+    pytest.importorskip("PySide6.QtWebEngineWidgets")
+    from src.ui.tabs.create_tab import CreateTab
+
     mock_config = MagicMock(spec=ConfigManager)
     mock_config.config = {"theme": "dark"}
     mock_config.get_game_path.return_value = str(tmp_path)
 
     tab = CreateTab(mock_config)
+    try:
+        # Before interaction / show, WebEngine should NOT be loaded
+        assert tab._is_loaded is False
+        assert tab.webview is None
+        assert not tab.placeholder.isHidden()
 
-    # Before interaction / show, WebEngine should NOT be loaded
-    assert tab._is_loaded is False
-    assert tab.webview is None
-    assert not tab.placeholder.isHidden()
+        # When ensure_loaded is called
+        tab.ensure_loaded()
 
-    # When ensure_loaded is called
-    tab.ensure_loaded()
-
-    assert tab._is_loaded is True
-    assert tab.webview is not None
-    assert tab.placeholder.isHidden()
+        assert tab._is_loaded is True
+        assert tab.webview is not None
+        assert tab.placeholder.isHidden()
+    finally:
+        # WebEngine widgets must be destroyed deterministically, otherwise
+        # pending Chromium events during GC can crash the Qt event loop.
+        tab.close()
+        tab.deleteLater()
+        qapp.processEvents()
 
 def test_installed_characters_worker_fast_local_scan(tmp_path):
     game_dir = tmp_path / "CustomCharacters"

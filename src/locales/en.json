@@ -202,5 +202,21 @@
   "end_of_transmissions": "--- End of Transmissions ---",
   "news_date_unknown": "Unknown Date",
   "news_recent": "RECENT TRANSMISSION",
-  "news_no_signal_image": "NO SIGNAL"
+  "news_no_signal_image": "NO SIGNAL",
+  "radar_monitoring": "RADAR LIVE: MONITORING",
+  "radar_inactive": "RADAR: INACTIVE",
+  "sync_live_ptu": "Sync LIVE ➔ PTU",
+  "detect_duplicates": "Detect Duplicates",
+  "inspect_chf": "Inspect .CHF",
+  "favorites": "Favorites",
+  "all_tags": "All Tags",
+  "register_protocol": "Register biometrics:// Protocol",
+  "unregister_protocol": "Unregister biometrics:// Protocol",
+  "protocol_registered": "biometrics:// protocol is registered in Windows.",
+  "protocol_not_registered": "biometrics:// protocol is not registered.",
+  "clear_cache": "Clear Thumbnail Cache",
+  "cache_cleared": "Thumbnail cache cleared successfully.",
+  "cache_size": "Thumbnail Cache Size",
+  "tag_character": "Manage Tags...",
+  "toggle_favorite": "Toggle Favorite"
 }

@@ -3,7 +3,13 @@ import os
 import sys
 import shutil
 from unittest.mock import MagicMock
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# QtWebEngine crashes on teardown under the "offscreen" platform plugin on
+# Windows, so only force offscreen where there is no display (headless CI).
+if sys.platform != "win32":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from src.core.config_manager import ConfigManager
 
@@ -11,6 +17,8 @@ from src.core.config_manager import ConfigManager
 def qapp():
     app = QApplication.instance()
     if app is None:
+        # Required by QtWebEngine (CreateTab) and must precede QApplication.
+        QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
         app = QApplication(sys.argv or [""])
     return app
 

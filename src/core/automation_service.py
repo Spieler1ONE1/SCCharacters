@@ -125,8 +125,8 @@ class AutomationService(QObject):
                 for f in files[:-keep]:
                     os.remove(f)
                     self.log_message.emit("INFO", f"Removed old backup: {os.path.basename(f)}")
-        except:
-            pass
+        except OSError as e:
+            self.log_message.emit("WARNING", f"Backup cleanup failed: {e}")
 
     def _perform_cloud_sync(self):
         target_path = self.config_manager.config.get("cloud_sync_path")

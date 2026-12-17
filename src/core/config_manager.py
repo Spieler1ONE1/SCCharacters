@@ -1,6 +1,8 @@
 import json
 import os
+import shutil
 import logging
+import tempfile
 from typing import Dict, Any, Optional
 from PySide6.QtCore import QStandardPaths
 
@@ -33,21 +35,32 @@ class ConfigManager:
                 logger.error(f"Failed to create config directory: {e}")
 
     def _load_config(self) -> Dict[str, Any]:
+        defaults = self._get_default_config()
         if os.path.exists(self.config_file):
             try:
-                with open(self.config_file, 'r') as f:
-                    return json.load(f)
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    loaded = json.load(f)
             except Exception as e:
                 logger.error(f"Error loading config: {e}")
-                # Backup corrupted config
-                try:
-                    backup_path = self.config_file + ".bak"
-                    import shutil
-                    shutil.copy2(self.config_file, backup_path)
-                    logger.info(f"Corrupted config backed up to {backup_path}")
-                except Exception as backup_error:
-                    logger.error(f"Failed to backup corrupted config: {backup_error}")
-        return self._get_default_config()
+                self._backup_corrupted_config()
+                return defaults
+
+            if not isinstance(loaded, dict):
+                logger.error("Config file does not contain a JSON object; using defaults")
+                self._backup_corrupted_config()
+                return defaults
+
+            # Merge with defaults so new keys are always available
+            return {**defaults, **loaded}
+        return defaults
+
+    def _backup_corrupted_config(self):
+        try:
+            backup_path = self.config_file + ".bak"
+            shutil.copy2(self.config_file, backup_path)
+            logger.info(f"Corrupted config backed up to {backup_path}")
+        except Exception as backup_error:
+            logger.error(f"Failed to backup corrupted config: {backup_error}")
         
     def _get_default_config(self) -> Dict[str, Any]:
         # Try to auto-detect path if default doesn't exist
@@ -65,15 +78,27 @@ class ConfigManager:
         }
         
     def save_config(self):
+        """Persist the configuration atomically (write temp file, then replace).
+
+        A crash or disk error mid-write can never leave a truncated/corrupted
+        config.json behind: the previous file stays intact until the replace.
+        """
+        tmp_path = self.config_file + ".tmp"
         try:
             self._ensure_config_dir()
-            with open(self.config_file, 'w') as f:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=4)
+            os.replace(tmp_path, self.config_file)
         except Exception as e:
             logger.error(f"Error saving config: {e}")
-            
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+
     def get_game_path(self) -> str:
-        return self.config.get("game_path", self.DEFAULT_GAME_PATH)
+        return self.config.get("game_path") or self.DEFAULT_GAME_PATH
         
     def set_game_path(self, path: str):
         self.config["game_path"] = path
@@ -103,9 +128,17 @@ class ConfigManager:
             if not os.path.isdir(path):
                 return False
                 
-            # Check writability
-            if not os.access(path, os.W_OK):
+            # Check writability by actually writing: os.access() is unreliable
+            # on Windows (it ignores ACLs and only honors the read-only flag).
+            try:
+                fd, probe = tempfile.mkstemp(dir=path, prefix=".sc_write_probe_")
+            except OSError:
                 return False
+            os.close(fd)
+            try:
+                os.remove(probe)
+            except OSError:
+                pass  # The directory is writable; a leftover probe is harmless
                 
             return True
         except Exception as e:

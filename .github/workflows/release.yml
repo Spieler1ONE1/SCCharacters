@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Release Build & Publish
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Run Test Suite (pytest)
+        run: |
+          pytest -v
+
+      - name: Compile Executable with PyInstaller
+        run: |
+          pyinstaller --noconfirm SCCharacters.spec
+
+      - name: Compute SHA256 & Update version.json
+        shell: pwsh
+        run: |
+          $exePath = "dist\SCCharacters.exe"
+          if (-not (Test-Path $exePath)) {
+              Write-Error "Executable not found at $exePath"
+              exit 1
+          }
+          
+          $sha = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToUpper()
+          "$sha  SCCharacters.exe" | Out-File -FilePath "dist\SCCharacters.exe.sha256" -Encoding ascii
+          
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag -replace '^v', ''
+          
+          Write-Host "Tag: $tag | Version: $ver | SHA256: $sha"
+          
+          $versionJsonPath = "version.json"
+          $jsonObj = Get-Content $versionJsonPath -Raw | ConvertFrom-Json
+          $jsonObj.latest_version = $ver
+          $jsonObj.sha256 = $sha
+          $jsonObj | ConvertTo-Json -Depth 4 | Set-Content -Path $versionJsonPath -Encoding utf8
+          Copy-Item $versionJsonPath -Destination "dist\version.json"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create ${{ github.ref_name }} `
+            dist/SCCharacters.exe `
+            dist/SCCharacters.exe.sha256 `
+            dist/version.json `
+            --title "BioMetrics Release ${{ github.ref_name }}" `
+            --generate-notes

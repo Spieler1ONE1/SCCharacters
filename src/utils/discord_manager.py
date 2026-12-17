@@ -88,16 +88,16 @@ class DiscordWorker(QObject):
         if self.connected:
             try:
                 self.rpc.clear()
-            except:
-                pass
+            except Exception as e:
+                logger.debug(f"Discord RPC clear failed: {e}")
 
     @Slot()
     def close(self):
         if self.connected:
             try:
                 self.rpc.close()
-            except:
-                pass
+            except Exception as e:
+                logger.debug(f"Discord RPC close failed: {e}")
         self.finished.emit()
 
 class DiscordManager(QObject):

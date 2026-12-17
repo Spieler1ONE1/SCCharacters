@@ -4,6 +4,8 @@ from PySide6.QtCore import Qt
 from src.core.config_manager import ConfigManager
 from src.utils.translations import translator
 from src.ui.widgets import setup_localized_context_menu
+from src.services.uri_protocol import UriProtocolHandler
+from src.services.thumbnail_cache import AsyncThumbnailCache
 
 class SettingsDialog(QDialog):
     def __init__(self, config_manager: ConfigManager, theme_manager, parent=None):
@@ -112,7 +114,41 @@ class SettingsDialog(QDialog):
         
         layout.addWidget(auto_group)
         self.toggle_cloud_path(self.chk_cloud_sync.checkState())
-        
+
+        # --- BioMetrics Services & Integration Section ---
+        services_group = QFrame()
+        services_group.setFrameShape(QFrame.StyledPanel)
+        services_layout = QVBoxLayout(services_group)
+
+        services_label = QLabel("BioMetrics Services & Cache")
+        services_label.setStyleSheet("font-weight: bold;")
+        services_layout.addWidget(services_label)
+
+        # Web Protocol Registration
+        protocol_box = QHBoxLayout()
+        self.lbl_protocol_status = QLabel()
+        self._update_protocol_status_label()
+        protocol_box.addWidget(self.lbl_protocol_status)
+
+        self.btn_toggle_protocol = QPushButton()
+        self._update_protocol_btn_text()
+        self.btn_toggle_protocol.clicked.connect(self.toggle_protocol_registration)
+        protocol_box.addWidget(self.btn_toggle_protocol)
+        services_layout.addLayout(protocol_box)
+
+        # Thumbnail Cache Management
+        cache_box = QHBoxLayout()
+        self.lbl_cache_size = QLabel()
+        self._update_cache_label()
+        cache_box.addWidget(self.lbl_cache_size)
+
+        btn_clear_cache = QPushButton(self.tr("clear_cache"))
+        btn_clear_cache.clicked.connect(self.clear_thumbnail_cache)
+        cache_box.addWidget(btn_clear_cache)
+        services_layout.addLayout(cache_box)
+
+        layout.addWidget(services_group)
+
         layout.addStretch()
         
         # Buttons
@@ -188,3 +224,38 @@ class SettingsDialog(QDialog):
             self.config_manager.set_game_path(old_path)
             QMessageBox.warning(self, self.tr("invalid_path_title"), 
                               self.tr("invalid_path_msg"))
+
+    def _update_protocol_status_label(self):
+        is_reg = UriProtocolHandler.is_registered()
+        if is_reg:
+            self.lbl_protocol_status.setText(f"✔ {self.tr('protocol_registered')}")
+            self.lbl_protocol_status.setStyleSheet("color: #10b981; font-weight: bold;")
+        else:
+            self.lbl_protocol_status.setText(f"○ {self.tr('protocol_not_registered')}")
+            self.lbl_protocol_status.setStyleSheet("color: #94a3b8;")
+
+    def _update_protocol_btn_text(self):
+        is_reg = UriProtocolHandler.is_registered()
+        self.btn_toggle_protocol.setText(
+            self.tr("unregister_protocol") if is_reg else self.tr("register_protocol")
+        )
+
+    def _update_cache_label(self):
+        size_str = AsyncThumbnailCache.get_instance().get_disk_cache_size_str()
+        self.lbl_cache_size.setText(f"💾 {self.tr('cache_size')}: {size_str}")
+
+    def toggle_protocol_registration(self):
+        if UriProtocolHandler.is_registered():
+            UriProtocolHandler.unregister_protocol()
+            QMessageBox.information(self, "Protocolo biometrics://", "Protocolo desregistrado de Windows.")
+        else:
+            UriProtocolHandler.register_protocol()
+            QMessageBox.information(self, "Protocolo biometrics://", "¡Protocolo biometrics:// registrado en Windows con éxito!")
+
+        self._update_protocol_status_label()
+        self._update_protocol_btn_text()
+
+    def clear_thumbnail_cache(self):
+        AsyncThumbnailCache.get_instance().clear_cache(clear_disk=True, clear_ram=True)
+        self._update_cache_label()
+        QMessageBox.information(self, self.tr("clear_cache"), self.tr("cache_cleared"))

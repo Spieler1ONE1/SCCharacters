@@ -138,8 +138,14 @@ class MainWindow(FramelessWindow):
         # Check for updates in background
         QTimer.singleShot(2000, self.check_for_updates)
         
-        # Start File Watcher
-        self.character_service.start_watcher(self.on_files_changed_externally)
+        # Start Live Character Watcher (Radar)
+        from src.core.live_watcher import LiveCharacterWatcher
+        self.live_watcher = LiveCharacterWatcher(self)
+        self.live_watcher.radar_status_changed.connect(self.installed_tab.enhancements_panel.set_radar_status)
+        self.live_watcher.character_created.connect(self._on_live_character_created)
+        self.live_watcher.character_modified.connect(self._on_live_character_modified)
+        self.live_watcher.character_deleted.connect(lambda p: self.refresh_installed_data())
+        self.live_watcher.start_watching(self.config_manager.get_game_path())
 
         # --- Controllers ---
         self.navigation = NavigationController(self)
@@ -175,9 +181,26 @@ class MainWindow(FramelessWindow):
         # Setup Splash Overlay (Must be done last to overlay everything)
         self.setup_splash_overlay()
         
+    def _on_live_character_created(self, meta):
+        self.show_toast("Radar Live", f"Nuevo personaje detectado: {meta.filename}")
+        self.sound_manager.play_success()
+        self.refresh_installed_data()
+
+    def _on_live_character_modified(self, meta):
+        self.show_toast("Radar Live", f"Personaje modificado: {meta.filename}")
+        self.refresh_installed_data()
+
+    def handle_protocol_uri(self, uri: str):
+        from src.services.uri_protocol import UriProtocolHandler
+        success, msg = UriProtocolHandler.execute_uri(uri, self.config_manager)
+        if success:
+            self.show_toast(self.tr("success"), msg)
+            self.refresh_installed_data()
+        else:
+            self.show_toast(self.tr("error"), msg)
+
     def on_files_changed_externally(self):
-        """Called when watchdog detects changes in the game directory."""
-        # Use QTimer to debounce or just run on main thread
+        """Called when changes occur in the game directory."""
         QTimer.singleShot(0, self.refresh_installed_data)
 
     def refresh_installed_data(self):
@@ -464,6 +487,9 @@ class MainWindow(FramelessWindow):
                 self.threadpool.clear()
             
             # Stop services
+            if hasattr(self, 'live_watcher'):
+                self.live_watcher.stop_watching()
+
             if hasattr(self, 'character_service'):
                 self.character_service.stop_watcher()
                 
@@ -901,8 +927,21 @@ class MainWindow(FramelessWindow):
             act.triggered.connect(lambda checked=False, c=col, ch=character, i=is_in: 
                                   self.toggle_collection(c, ch, i))
             
-        menu.addSeparator()
-        
+        # Favorite & Tagging (Fleet Collections)
+        sha = getattr(character, 'sha256', '')
+        if sha and hasattr(self, 'installed_tab') and hasattr(self.installed_tab, 'fleet_manager'):
+            is_fav = self.installed_tab.fleet_manager.is_favorite(sha)
+            fav_text = "★ Quitar de Favoritos" if is_fav else "☆ Marcar como Favorito"
+            act_fav = menu.addAction(fav_text)
+            act_fav.triggered.connect(lambda: self.toggle_char_favorite(character, not is_fav, sha))
+
+            act_tag = menu.addAction("🏷️ Gestionar Etiquetas...")
+            act_tag.triggered.connect(lambda: self.open_tag_dialog_for_char(character, sha))
+
+            act_inspect = menu.addAction("🧬 Inspeccionar .CHF")
+            act_inspect.triggered.connect(lambda: self.inspect_char_chf(character))
+            menu.addSeparator()
+
         # Edit Metadata
         act_edit = menu.addAction("✏️ Edit Metadata")
         act_edit.triggered.connect(lambda: self.open_edit_dialog(character))
@@ -914,6 +953,38 @@ class MainWindow(FramelessWindow):
         act_uninstall.triggered.connect(lambda: self.uninstall_character(character))
         
         menu.exec(pos)
+
+    def toggle_char_favorite(self, character, is_fav, sha):
+        if hasattr(self, 'installed_tab'):
+            self.installed_tab.on_card_favorite_toggled(character, is_fav, sha)
+            for w in self.installed_tab.character_widgets:
+                if w.character == character:
+                    w.set_favorite(is_fav)
+
+    def open_tag_dialog_for_char(self, character, sha):
+        from PySide6.QtWidgets import QInputDialog
+        if hasattr(self, 'installed_tab') and hasattr(self.installed_tab, 'fleet_manager'):
+            current_tags = ", ".join(self.installed_tab.fleet_manager.get_tags(sha))
+            text, ok = QInputDialog.getText(
+                self,
+                "Etiquetas de Personaje",
+                f"Etiquetas para '{character.name}' (separadas por comas):\nEj: UEE, Pirata, Médico, Industrial, Casual",
+                text=current_tags,
+            )
+            if ok:
+                tags = [t.strip() for t in text.split(",") if t.strip()]
+                self.installed_tab.fleet_manager.set_tags(sha, tags, name=character.name)
+                self.installed_tab.enhancements_panel.refresh_tags()
+                self.show_toast(self.tr("success"), f"Etiquetas actualizadas para {character.name}")
+
+    def inspect_char_chf(self, character):
+        game_path = Path(self.config_manager.get_game_path())
+        filename = character.local_filename or f"{character.name}.chf"
+        chf_path = game_path / filename
+        if chf_path.exists() and hasattr(self, 'installed_tab') and hasattr(self.installed_tab, 'enhancements_panel'):
+            self.installed_tab.enhancements_panel.inspect_chf(str(chf_path))
+        else:
+            self.show_toast(self.tr("error"), "El archivo .chf no existe en el disco.")
 
 
 
@@ -982,7 +1053,7 @@ class MainWindow(FramelessWindow):
                  # Disconnect signals to avoid reference clearing issues
                  try:
                      self.detail_modal.closed.disconnect()
-                 except:
+                 except (RuntimeError, TypeError):
                      pass
                      
                  if self.detail_modal.isVisible():
@@ -1168,8 +1239,9 @@ class MainWindow(FramelessWindow):
             self.theme_anim.setEasingCurve(QEasingCurve.InOutQuad)
             self.theme_anim.finished.connect(self._cleanup_theme_transition)
             
-        is_dark = (theme_mode == 'dark')
-        self.setStyleSheet(get_stylesheet(is_dark))
+        # ThemeColors is the single source of truth: only 'light' is a light theme.
+        is_dark = ThemeColors(theme_mode).is_dark
+        self.setStyleSheet(get_stylesheet(theme_mode))
         
         # Update Tabs
         if hasattr(self, 'online_tab'):

@@ -8,9 +8,14 @@ from src.core.workers import InstalledCharactersWorker
 from src.ui.widgets import CharacterCard
 from src.ui.anim_config import AnimConfig
 import os
+from pathlib import Path
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtCore import QUrl, QTimer
 from src.ui.widgets.skeleton import SkeletonCard
+
+from src.ui.biometrics_enhancements_panel import BiometricsEnhancementsPanel
+from src.core.fleet_collections import FleetCollectionsManager
+from src.core.chf_inspector import ChfInspector
 
 class InstalledTab(QWidget):
     custom_context_requested = Signal(object, object) # Character, global_pos
@@ -28,6 +33,7 @@ class InstalledTab(QWidget):
         self.character_service = character_service
         self.image_loader = image_loader
         self.sound_manager = sound_manager
+        self.fleet_manager = FleetCollectionsManager()
         self.character_widgets = []
         self.selected_characters = set() # NEW
         self.collection_manager = None # Will be set by MainWindow
@@ -159,8 +165,13 @@ class InstalledTab(QWidget):
         
         toolbar_layout.addWidget(self.btn_bulk_actions)
 
-        
         layout.addLayout(toolbar_layout)
+
+        # --- Biometrics Enhancements Panel ---
+        self.enhancements_panel = BiometricsEnhancementsPanel(self.config_manager, self.fleet_manager, self)
+        self.enhancements_panel.filter_changed.connect(self.on_enhancements_filter_changed)
+        self.enhancements_panel.refresh_requested.connect(self.load_characters)
+        layout.addWidget(self.enhancements_panel)
         
         # --- Content Area ---
         scroll_area = AutoScrollArea()
@@ -213,6 +224,8 @@ class InstalledTab(QWidget):
             self.flow_layout.addWidget(lbl)
             return
 
+        game_path = Path(self.config_manager.get_game_path())
+
         for char in characters:
             card = CharacterCard(char, self.image_loader, self.sound_manager, parent=self.content_widget)
             card.mark_installed()
@@ -227,9 +240,16 @@ class InstalledTab(QWidget):
             if uid in self.selected_characters:
                 card.set_selected(True)
             
-            # Hide favorites for local
-            if hasattr(card, 'btn_fav'):
-                card.btn_fav.hide()
+            # Setup SHA-256 and Favorites via FleetCollectionsManager
+            char_filename = char.local_filename or f"{char.name}.chf"
+            chf_path = game_path / char_filename
+            meta = ChfInspector.inspect(chf_path) if chf_path.exists() else None
+            sha = meta.sha256 if (meta and meta.is_valid) else ""
+            char.sha256 = sha
+            is_fav = self.fleet_manager.is_favorite(sha) if sha else False
+            card.set_favorite(is_fav)
+            card.btn_fav.show()
+            card.fav_clicked.connect(lambda c, fav, s=sha: self.on_card_favorite_toggled(c, fav, s))
 
             card.setContextMenuPolicy(Qt.CustomContextMenu)
             card.customContextMenuRequested.connect(lambda pos, c=char: self.custom_context_requested.emit(c, card.mapToGlobal(pos)))
@@ -245,6 +265,7 @@ class InstalledTab(QWidget):
             delay += AnimConfig.STAGGER_DELAY
             
         self.model_updated.emit(characters)
+        self.perform_filter()
 
     def on_selection_toggled(self, character, is_selected):
         uid = character.local_filename or character.name
@@ -398,25 +419,42 @@ class InstalledTab(QWidget):
                 self.deploy_loadout_clicked.emit(self.current_collection_filter)
 
     def filter_by_collection(self, col_name):
-        pass # MainWindow logic calls filter_installed... this is just signal routing usually
-    
+        pass # MainWindow logic calls filter_installed... this is just signal routing
+
+    def on_card_favorite_toggled(self, character, is_fav, sha):
+        if sha:
+            self.fleet_manager.set_favorite(sha, is_fav, name=character.name)
+            if hasattr(self, 'enhancements_panel'):
+                self.enhancements_panel.refresh_tags()
+                if self.enhancements_panel.only_favorites:
+                    self.perform_filter()
+            # Re-sort to maintain favorites at top
+            self.sort_installed_characters(self.sort_combo.currentIndex())
+
+    def on_enhancements_filter_changed(self, only_favorites, required_tag):
+        self.perform_filter()
+        self.sort_installed_characters(self.sort_combo.currentIndex())
 
     def sort_installed_characters(self, index):
         if not self.character_widgets: return
             
         def sort_key(widget):
             char = widget.character
-            if index == 0: # Name A-Z
-                return char.name.lower()
-            elif index == 1: # Name Z-A
-                return char.name.lower()
-            elif index == 2: # Date New
-                return char.install_date or 0.0
-            elif index == 3: # Date Old
-                return char.install_date or 0.0
-            return ""
+            sha = getattr(char, 'sha256', '')
+            is_fav = self.fleet_manager.is_favorite(sha) if sha else False
+            fav_rank = 0 if is_fav else 1  # 0 sorts before 1 (favorites first)
 
-        reverse = (index == 1 or index == 2)
+            if index == 0: # Name A-Z
+                return (fav_rank, char.name.lower())
+            elif index == 1: # Name Z-A
+                return (fav_rank, char.name.lower())
+            elif index == 2: # Date New
+                return (fav_rank, -(char.install_date or 0.0))
+            elif index == 3: # Date Old
+                return (fav_rank, char.install_date or 0.0)
+            return (fav_rank, "")
+
+        reverse = (index == 1)
         
         sorted_widgets = sorted(self.character_widgets, key=sort_key, reverse=reverse)
         
@@ -433,11 +471,31 @@ class InstalledTab(QWidget):
         if self.current_collection_filter and self.collection_manager:
              allowed_names = self.collection_manager.collections.get(self.current_collection_filter, [])
         
+        only_fav = getattr(self.enhancements_panel, 'only_favorites', False) if hasattr(self, 'enhancements_panel') else False
+        req_tag = getattr(self.enhancements_panel, 'selected_tag', "").lower().strip() if hasattr(self, 'enhancements_panel') else ""
+
         for widget in self.character_widgets:
             char_name = widget.character.name.lower()
+            sha = getattr(widget.character, 'sha256', '')
+            profile = self.fleet_manager.get_profile(sha) if sha else None
+
+            # Favorite filter
+            if only_fav and not (profile and profile.favorite):
+                widget.setVisible(False)
+                continue
+
+            # Tag filter
+            if req_tag:
+                tags = [t.lower() for t in (profile.tags if profile else [])]
+                if req_tag not in tags:
+                    widget.setVisible(False)
+                    continue
             
-            # Text match
-            match_text = (text in char_name)
+            # Text match (name, notes, tags)
+            match_name = (text in char_name)
+            match_notes = bool(profile and text in profile.notes.lower())
+            match_tags = any(text in t.lower() for t in (profile.tags if profile else []))
+            match_text = (match_name or match_notes or match_tags) if text else True
             
             # Collection match
             match_col = True

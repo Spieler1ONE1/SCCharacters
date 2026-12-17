@@ -5,11 +5,57 @@ from PySide6.QtGui import QTextDocument
 
 import requests
 import json
+import logging
 import markdown
 import base64
 from bs4 import BeautifulSoup
 from datetime import datetime
 from deep_translator import GoogleTranslator
+
+logger = logging.getLogger(__name__)
+
+
+def resolve_images(html_content: str, cache: dict[str, str]) -> tuple[str, list[str]]:
+    """Replace remote <img> sources with cached data URIs.
+
+    Returns a tuple (html, pending_urls) where pending_urls are remote image
+    sources that still need to be downloaded in the background.
+    """
+    soup = BeautifulSoup(html_content, 'html.parser')
+    pending = []
+    for img in soup.find_all('img'):
+        src = img.get('src')
+        if not src or not src.startswith(('http://', 'https://')):
+            continue
+        if src in cache:
+            if cache[src]:
+                img['src'] = cache[src]
+        elif src not in pending:
+            pending.append(src)
+    return str(soup), pending
+
+
+class ImageEmbedWorker(QThread):
+    """Downloads remote images off the UI thread and emits them as data URIs."""
+    image_ready = Signal(str, str)  # url, data URI ("" when the download fails)
+
+    def __init__(self, urls, parent=None):
+        super().__init__(parent)
+        self.urls = list(urls)
+
+    def run(self):
+        headers = {"User-Agent": "SCCharactersApp"}
+        for url in self.urls:
+            data_uri = ""
+            try:
+                response = requests.get(url, headers=headers, timeout=5)
+                if response.status_code == 200:
+                    b64_data = base64.b64encode(response.content).decode('utf-8')
+                    content_type = response.headers.get('Content-Type', 'image/png')
+                    data_uri = f"data:{content_type};base64,{b64_data}"
+            except Exception as e:
+                logger.warning(f"Failed to load image {url}: {e}")
+            self.image_ready.emit(url, data_uri)
 
 class ChangelogFetcher(QThread):
     finished = Signal(list) # Returns list of releases
@@ -57,7 +103,9 @@ class ChangelogTab(QWidget):
         self.current_version = current_version
         self.releases = []
         self.translation_cache = {} # Map tag -> translated_body
+        self.image_cache = {} # Map image URL -> data URI ("" for failed downloads)
         self.current_worker = None
+        self.image_worker = None
         self.setup_ui()
         # Delay load slightly to ensure UI is ready
         from PySide6.QtCore import QTimer
@@ -187,6 +235,30 @@ class ChangelogTab(QWidget):
             if current_tag == tag:
                 self.display_release(self.version_combo.itemData(current_idx))
 
+    def _start_image_worker(self, urls):
+        # One worker at a time: its finished handler re-renders the release,
+        # retrying any image still pending, and this also avoids dropping the
+        # reference to a running QThread (which would abort the process).
+        if self.image_worker is not None and self.image_worker.isRunning():
+            return
+        self.image_worker = ImageEmbedWorker(urls)
+        self.image_worker.image_ready.connect(self._on_image_ready)
+        self.image_worker.finished.connect(self._on_images_finished)
+        self.image_worker.start()
+
+    def _on_image_ready(self, url, data_uri):
+        self.image_cache[url] = data_uri
+
+    def _on_images_finished(self):
+        # Re-render the selected release so the cached images appear,
+        # preserving the scroll position.
+        index = self.version_combo.currentIndex()
+        if index < 0:
+            return
+        scroll = self.content_area.verticalScrollBar().value()
+        self.display_release(self.version_combo.itemData(index))
+        self.content_area.verticalScrollBar().setValue(scroll)
+
     def display_release(self, release):
         try:
             body = release.get("body")
@@ -219,24 +291,12 @@ class ChangelogTab(QWidget):
             # 'extra' includes tables, fenced_code, etc.
             html_content = markdown.markdown(body, extensions=['extra', 'nl2br'])
             
-            # Process images to embed them directly (fixes Qt display issues)
-            soup = BeautifulSoup(html_content, 'html.parser')
-            for img in soup.find_all('img'):
-                src = img.get('src')
-                if src and src.startswith(('http://', 'https://')):
-                    try:
-                        # Fetch image
-                        headers = {"User-Agent": "SCCharactersApp"}
-                        response = requests.get(src, headers=headers, timeout=5)
-                        if response.status_code == 200:
-                            # Convert to base64
-                            b64_data = base64.b64encode(response.content).decode('utf-8')
-                            content_type = response.headers.get('Content-Type', 'image/png')
-                            img['src'] = f"data:{content_type};base64,{b64_data}"
-                    except Exception as img_err:
-                        print(f"Failed to load image {src}: {img_err}")
+            # Process images: embed cached ones, download the rest off-thread
+            html_content, pending_images = resolve_images(html_content, self.image_cache)
+            if pending_images:
+                self._start_image_worker(pending_images)
             
-            processed_html = str(soup)
+            processed_html = html_content
             
             # Create a full HTML document with embedded CSS
             full_html = f"""
